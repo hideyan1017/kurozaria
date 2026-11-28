@@ -50,6 +50,28 @@
         .animate-pulse-slow {
             animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
+        .dpad-btn {
+            width: 54px; height: 54px; border-radius: 14px;
+            background: rgba(18, 19, 25, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            color: #f4f4f6; font-size: 20px; font-weight: 900;
+            display: flex; align-items: center; justify-content: center;
+            touch-action: none; user-select: none; -webkit-user-select: none;
+            backdrop-filter: blur(8px);
+        }
+        .dpad-btn.active { background: #ffffff; color: #0d0e12; }
+        #dashBtn {
+            width: 74px; height: 74px; border-radius: 9999px;
+            background: rgba(18, 19, 25, 0.72);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            color: #f4f4f6; font-weight: 900; font-size: 13px; letter-spacing: 0.05em;
+            touch-action: none; user-select: none; -webkit-user-select: none;
+            backdrop-filter: blur(8px);
+        }
+        #dashBtn.on {
+            background: #FFE600; color: #0d0e12; border-color: #fff;
+            box-shadow: 0 0 22px rgba(255, 230, 0, 0.65);
+        }
     </style>
 </head>
 <body class="w-screen h-screen relative">
@@ -250,14 +272,27 @@
                     <span class="text-[10px] text-zinc-400 font-bold">SCORE</span>
                     <span id="hudMyScore" class="text-xl font-black text-white font-mono">100</span>
                 </div>
-                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス移動: 方向転換 / クリック・Space長押し: ブースト</p>
-                <p class="text-[10px] text-zinc-400 sm:hidden">スワイプ: 移動 / 画面長押し: ブースト</p>
+                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス / 矢印・WASDキー: 方向転換 / クリック・Space・Shift: ダッシュ</p>
+                <p class="text-[10px] text-zinc-400 sm:hidden">十字キー/スワイプ: 移動 / 画面タップ: ダッシュON・OFF</p>
+                <button id="dpadToggleBtn" type="button" class="pointer-events-auto self-start mt-0.5 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">🎮 十字キー: OFF</button>
             </div>
 
             <div class="glass-panel rounded-full p-1.5 shadow-2xl ml-auto">
                 <canvas id="minimapCanvas" width="120" height="120" class="rounded-full bg-zinc-950/90 w-24 h-24 sm:w-32 sm:h-32"></canvas>
             </div>
         </div>
+    </div>
+
+    <!-- タッチ操作: 十字キー & ダッシュボタン -->
+    <div id="touchControls" class="fixed inset-0 z-20 pointer-events-none">
+        <div id="dpad" class="hidden absolute left-3 bottom-36 grid grid-cols-3 gap-1 pointer-events-auto" style="touch-action:none">
+            <span></span><button type="button" class="dpad-btn" data-dir="up">▲</button><span></span>
+            <button type="button" class="dpad-btn" data-dir="left">◀</button>
+            <span class="flex items-center justify-center"><span class="w-2 h-2 rounded-full bg-white/30"></span></span>
+            <button type="button" class="dpad-btn" data-dir="right">▶</button>
+            <span></span><button type="button" class="dpad-btn" data-dir="down">▼</button><span></span>
+        </div>
+        <button id="dashBtn" type="button" class="hidden absolute right-3 bottom-40 sm:bottom-48 pointer-events-auto">DASH</button>
     </div>
 
     <!-- 脱落時モーダル -->
@@ -1355,6 +1390,8 @@
             state.gameStartTime = data.gameStartTime || Date.now();
             state.eliminationOrder = data.eliminationOrder || [];
             state.isBoosting = false;
+            state.dashLatched = false;
+            if (state.dirs) clearDirs();
             state.eliminatedModalShown = false;
             state.spectatorOverview = false;
 
@@ -1434,7 +1471,89 @@
             const rect = canvas.getBoundingClientRect();
             const cx = rect.width / 2;
             const cy = rect.height / 2;
+            if (state.dirActive) return; // 十字キー/矢印キー操作中はポインターで上書きしない
             state.myInputAngle = Math.atan2(clientY - cy, clientX - cx);
+        }
+
+        // --- 十字キー (画面上 / キーボード) & ダッシュモード ---
+        const isTouchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window);
+        state.dirs = { up: false, down: false, left: false, right: false };
+        state.dirActive = false;
+        state.dashLatched = false;
+        state.useDpad = isTouchDevice;
+
+        function applyDirs() {
+            const d = state.dirs;
+            const dx = (d.right ? 1 : 0) - (d.left ? 1 : 0);
+            const dy = (d.down ? 1 : 0) - (d.up ? 1 : 0);
+            state.dirActive = (dx !== 0 || dy !== 0);
+            if (state.dirActive) state.myInputAngle = Math.atan2(dy, dx);
+        }
+
+        function clearDirs() {
+            state.dirs.up = state.dirs.down = state.dirs.left = state.dirs.right = false;
+            document.querySelectorAll('.dpad-btn.active').forEach(b => b.classList.remove('active'));
+            applyDirs();
+        }
+
+        function toggleDash() {
+            if (state.screen !== 'playing') return;
+            state.dashLatched = !state.dashLatched;
+        }
+
+        const KEY_DIR = {
+            ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+            ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right'
+        };
+
+        document.querySelectorAll('.dpad-btn').forEach(btn => {
+            const dir = btn.dataset.dir;
+            const press = (e) => {
+                e.preventDefault();
+                try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+                state.dirs[dir] = true;
+                btn.classList.add('active');
+                applyDirs();
+            };
+            const release = (e) => {
+                e.preventDefault();
+                state.dirs[dir] = false;
+                btn.classList.remove('active');
+                applyDirs();
+            };
+            btn.addEventListener('pointerdown', press);
+            btn.addEventListener('pointerup', release);
+            btn.addEventListener('pointercancel', release);
+            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+        });
+
+        const dashBtn = document.getElementById('dashBtn');
+        dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleDash(); });
+        dashBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+        // 画面上ボタンの操作がマウスのブースト(mousedown)に波及しないようにする
+        ['dpad', 'dashBtn', 'dpadToggleBtn'].forEach(id => {
+            document.getElementById(id).addEventListener('mousedown', (e) => e.stopPropagation());
+        });
+
+        document.getElementById('dpadToggleBtn').addEventListener('click', () => {
+            state.useDpad = !state.useDpad;
+            clearDirs();
+        });
+
+        window.addEventListener('blur', clearDirs);
+
+        function syncControlsUI() {
+            const spectating = !document.getElementById('spectatorControlBar').classList.contains('hidden');
+            const active = state.screen === 'playing' && !spectating;
+            const showDpad = active && state.useDpad;
+            const showDash = active && (isTouchDevice || state.useDpad);
+            document.getElementById('dpad').classList.toggle('hidden', !showDpad);
+            dashBtn.classList.toggle('hidden', !showDash);
+            dashBtn.classList.toggle('on', state.dashLatched || state.isBoosting);
+            const tb = document.getElementById('dpadToggleBtn');
+            const label = state.useDpad ? '🎮 十字キー: ON' : '🎮 十字キー: OFF';
+            if (tb.textContent !== label) tb.textContent = label;
+            if (!active && state.dirActive) clearDirs();
         }
 
         window.addEventListener('mousemove', (e) => {
@@ -1453,43 +1572,65 @@
 
         window.addEventListener('keydown', (e) => {
             if (state.screen !== 'playing') return;
-            if (e.code === 'Space') {
+            if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
                 state.isBoosting = true;
+                if (e.code === 'Space') e.preventDefault();
             }
             const isSpectating = !document.getElementById('spectatorControlBar').classList.contains('hidden');
             if (isSpectating) {
                 if (e.code === 'ArrowLeft') pickValidSpectateTarget(-1);
                 if (e.code === 'ArrowRight') pickValidSpectateTarget(1);
+            } else if (KEY_DIR[e.code]) {
+                e.preventDefault();
+                state.dirs[KEY_DIR[e.code]] = true;
+                applyDirs();
             }
         });
 
         window.addEventListener('keyup', (e) => {
-            if (e.code === 'Space') {
+            if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
                 state.isBoosting = false;
+            }
+            if (KEY_DIR[e.code]) {
+                state.dirs[KEY_DIR[e.code]] = false;
+                applyDirs();
             }
         });
 
         let touchBoostTimer = null;
+        let tapInfo = null;
         canvas.addEventListener('touchstart', (e) => {
             if (state.screen !== 'playing') return;
             e.preventDefault();
-            const touch = e.touches[0];
-            updateAngleFromPointer(touch.clientX, touch.clientY);
+            const touch = e.changedTouches[0];
+            if (!state.useDpad) updateAngleFromPointer(touch.clientX, touch.clientY);
+            tapInfo = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+            if (touchBoostTimer) clearTimeout(touchBoostTimer);
             touchBoostTimer = setTimeout(() => {
-                state.isBoosting = true;
-            }, 180);
+                state.isBoosting = true; // 長押し中はダッシュ
+                tapInfo = null;
+            }, 220);
         }, { passive: false });
 
         canvas.addEventListener('touchmove', (e) => {
             if (state.screen !== 'playing') return;
             e.preventDefault();
-            const touch = e.touches[0];
-            updateAngleFromPointer(touch.clientX, touch.clientY);
+            const touch = e.changedTouches[0];
+            if (!state.useDpad) updateAngleFromPointer(touch.clientX, touch.clientY);
+            if (tapInfo && Math.hypot(touch.clientX - tapInfo.x, touch.clientY - tapInfo.y) > 16) tapInfo = null;
         }, { passive: false });
 
         canvas.addEventListener('touchend', () => {
             if (touchBoostTimer) clearTimeout(touchBoostTimer);
             state.isBoosting = false;
+            // 短いタップ → ダッシュモード ON/OFF
+            if (tapInfo && Date.now() - tapInfo.time < 250) toggleDash();
+            tapInfo = null;
+        });
+        canvas.addEventListener('touchcancel', () => {
+            if (touchBoostTimer) clearTimeout(touchBoostTimer);
+            state.isBoosting = false;
+            tapInfo = null;
         });
 
         // ==========================================
@@ -1567,7 +1708,8 @@
 
                     if (isMySnake) {
                         desiredAngle = state.myInputAngle;
-                        boosting = state.isBoosting && snake.score > 35;
+                        boosting = (state.isBoosting || state.dashLatched) && snake.score > 35;
+                        if (state.dashLatched && snake.score <= 35) state.dashLatched = false; // エネルギー切れで解除
                     } else if (isHostBot) {
                         const aiDecision = computeBotAI(snake);
                         desiredAngle = aiDecision.angle;
@@ -2279,6 +2421,7 @@
 
             updateGame(dt);
             renderGame();
+            syncControlsUI();
 
             requestAnimationFrame(gameLoop);
         }
