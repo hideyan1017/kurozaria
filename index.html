@@ -1,0 +1,2292 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>クロザリオ (Kurozario) - Online Battle Royale</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+            background-color: #0d0e12;
+            color: #f4f4f6;
+            overflow: hidden;
+            touch-action: none;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #14151b;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #2e303d;
+            border-radius: 3px;
+        }
+        .glass-panel {
+            background: rgba(18, 19, 25, 0.88);
+            backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+        }
+        .color-swatch {
+            transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.15s ease;
+        }
+        .color-swatch.selected {
+            transform: scale(1.18);
+            box-shadow: 0 0 0 2px #0d0e12, 0 0 0 4px #ffffff;
+        }
+        @keyframes pulse-slow {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.55; }
+        }
+        .animate-pulse-slow {
+            animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+    </style>
+</head>
+<body class="w-screen h-screen relative">
+
+    <!-- ゲームキャンバス -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 通知トースト -->
+    <div id="toastContainer" class="fixed top-5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ロビー・タイトル画面 -->
+    <div id="lobbyOverlay" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md transition-opacity duration-300">
+        <div class="glass-panel w-full max-w-md rounded-2xl p-6 sm:p-7 shadow-2xl flex flex-col gap-5 max-h-[94vh] overflow-y-auto">
+            
+            <!-- ヘッダー -->
+            <div class="text-center">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold tracking-wider text-zinc-300 mb-2">
+                    <span id="connectionDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="connectionStatusText">オンラインサーバー接続中...</span>
+                </div>
+                <h1 class="text-4xl sm:text-5xl font-black tracking-tight text-white">
+                    クロザリオ
+                </h1>
+                <p class="text-[11px] text-zinc-400 mt-1 tracking-widest uppercase">KUROZARIO ONLINE BATTLE ROYALE</p>
+            </div>
+
+            <!-- ステップ1: プレイヤー設定 (ルーム未参加時) -->
+            <div id="setupSection" class="flex flex-col gap-4">
+                <div>
+                    <label class="block text-xs font-bold text-zinc-400 uppercase tracking-wider mb-1.5">プレイヤー名</label>
+                    <input type="text" id="playerNameInput" maxlength="12" placeholder="名前を入力 (例: クロ)" 
+                        class="w-full px-4 py-3 rounded-xl bg-zinc-900/95 border border-zinc-700/80 text-white placeholder-zinc-500 focus:outline-none focus:border-white transition font-bold text-base">
+                </div>
+
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label class="text-xs font-bold text-zinc-400 uppercase tracking-wider">カラー選択 (12色)</label>
+                        <span id="selectedColorName" class="text-xs font-bold text-zinc-300">ピュアホワイト</span>
+                    </div>
+                    <div id="colorGrid" class="grid grid-cols-6 gap-2.5 p-3 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                        <!-- JSで12色を生成 -->
+                    </div>
+                </div>
+
+                <!-- ルーム作成 or 参加アクション -->
+                <div id="joinCreateActions" class="flex flex-col gap-3 pt-1">
+                    <button id="createRoomBtn" class="w-full py-3.5 px-4 rounded-xl bg-white text-black font-extrabold text-sm tracking-wide hover:bg-zinc-200 active:scale-[0.98] transition shadow-lg">
+                        新しいルームを作成 (ホスト)
+                    </button>
+                    
+                    <div class="relative flex py-0.5 items-center">
+                        <div class="flex-grow border-t border-zinc-800"></div>
+                        <span class="flex-shrink mx-3 text-[11px] text-zinc-500 font-bold">フレンドのルームに参加</span>
+                        <div class="flex-grow border-t border-zinc-800"></div>
+                    </div>
+
+                    <div class="flex flex-col gap-2">
+                        <div class="flex gap-2">
+                            <input type="text" id="roomCodeInput" maxlength="6" placeholder="6桁のルームID" 
+                                class="w-full px-3 py-3 rounded-xl bg-zinc-900/95 border border-zinc-700/80 text-white placeholder-zinc-500 focus:outline-none focus:border-white transition font-mono uppercase text-center tracking-widest font-black text-base">
+                            <button id="joinRoomBtn" class="px-5 py-3 rounded-xl bg-emerald-500 text-black font-extrabold text-sm hover:bg-emerald-400 active:scale-[0.98] transition whitespace-nowrap">
+                                対戦参加
+                            </button>
+                            <button id="joinSpectateBtn" class="px-4 py-3 rounded-xl bg-zinc-800 text-zinc-200 font-bold text-xs hover:bg-zinc-700 active:scale-[0.98] transition border border-zinc-700 whitespace-nowrap flex items-center gap-1">
+                                <span>👁</span>観戦参加
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-zinc-500 text-center">※既に試合中のルームでも「観戦参加」でリアルタイム観戦できます</p>
+                    </div>
+                </div>
+
+                <!-- 招待リンクから直接開いた場合の参加ボタン -->
+                <div id="directInviteAction" class="hidden flex-col gap-2.5 pt-1">
+                    <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-center">
+                        <p class="text-xs text-emerald-300 font-bold">招待ルームID: <span id="inviteRoomIdDisplay" class="font-mono text-lg tracking-widest underline ml-1"></span></p>
+                    </div>
+                    <div class="flex gap-2">
+                        <button id="joinInvitedRoomBtn" class="flex-1 py-3.5 px-4 rounded-xl bg-emerald-500 text-black font-extrabold text-sm tracking-wide hover:bg-emerald-400 active:scale-[0.98] transition shadow-lg">
+                            バトルに参加する
+                        </button>
+                        <button id="spectateInvitedRoomBtn" class="py-3.5 px-4 rounded-xl bg-zinc-800 text-white font-bold text-sm hover:bg-zinc-700 active:scale-[0.98] transition border border-zinc-700">
+                            👁 観戦する
+                        </button>
+                    </div>
+                    <button id="cancelInviteBtn" class="w-full py-1.5 text-xs text-zinc-400 hover:text-white transition">
+                        別のルームを作成・検索する
+                    </button>
+                </div>
+            </div>
+
+            <!-- ステップ2: 待機ロビー (ルーム参加後) -->
+            <div id="waitingRoomSection" class="hidden flex-col gap-4">
+                <div class="p-4 rounded-xl bg-zinc-900/95 border border-zinc-800 flex flex-col gap-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <span class="text-[10px] text-zinc-400 font-bold block uppercase">ルームID (フレンドに共有)</span>
+                            <div class="flex items-center gap-2 mt-0.5">
+                                <span id="currentRoomIdDisplay" class="text-2xl font-mono font-black tracking-widest text-white">------</span>
+                                <button id="copyCodeBtn" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] font-bold text-zinc-300 border border-zinc-700 transition">
+                                    IDコピー
+                                </button>
+                            </div>
+                        </div>
+                        <button id="copyLinkBtn" class="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white text-black text-xs font-extrabold hover:bg-zinc-200 active:scale-95 transition shadow">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
+                            招待リンクコピー
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-zinc-400 leading-relaxed">
+                        招待リンクを送るか、上の<strong class="text-zinc-200">6桁のルームID</strong>を伝えて合流できます（最大6人対戦＋観戦無制限）。
+                    </p>
+                </div>
+
+                <!-- 参加モード切替 (プレイヤー ↔ 観戦者) -->
+                <div class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-900/70 border border-zinc-800">
+                    <span class="text-xs font-bold text-zinc-300">あなたの参加スタイル</span>
+                    <div class="flex rounded-lg bg-zinc-950 p-1 border border-zinc-800">
+                        <button id="rolePlayerBtn" class="px-3 py-1 rounded-md text-xs font-extrabold transition bg-white text-black">
+                            プレイヤー
+                        </button>
+                        <button id="roleSpectatorBtn" class="px-3 py-1 rounded-md text-xs font-extrabold transition text-zinc-400 hover:text-white">
+                            👁 観戦者
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 参加者リスト -->
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <span class="text-xs font-bold text-zinc-400 uppercase tracking-wider">バトル参加者</span>
+                        <span id="playerCountBadge" class="text-xs font-bold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">1 / 6</span>
+                    </div>
+                    <div id="lobbyPlayerList" class="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1"></div>
+                    <div id="lobbySpectatorList" class="mt-2 flex flex-wrap gap-1.5"></div>
+                </div>
+
+                <!-- ホスト専用コントロール -->
+                <div id="hostControls" class="hidden flex-col gap-2.5 pt-2 border-t border-zinc-800">
+                    <div class="flex gap-2">
+                        <button id="addBotBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold border border-zinc-700 transition">
+                            + AIボット追加
+                        </button>
+                        <button id="removeBotBtn" class="py-2.5 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-xs font-bold border border-zinc-800 transition">
+                            ボット削除
+                        </button>
+                    </div>
+                    <button id="startGameBtn" class="w-full py-3.5 px-4 rounded-xl bg-white text-black font-black text-base tracking-wide hover:bg-zinc-200 active:scale-[0.98] transition shadow-lg">
+                        バトル開始！
+                    </button>
+                </div>
+
+                <!-- ゲスト待機メッセージ -->
+                <div id="guestWaitingMsg" class="hidden text-center py-3 rounded-xl bg-zinc-900/60 border border-zinc-800/80">
+                    <p class="text-xs font-bold text-zinc-300 animate-pulse-slow">ホストがバトルを開始するのを待っています...</p>
+                </div>
+
+                <button id="leaveRoomBtn" class="text-xs text-zinc-500 hover:text-zinc-300 text-center py-1 transition">
+                    ルームを退出する
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ゲーム中HUD -->
+    <div id="gameHud" class="hidden fixed inset-0 z-10 pointer-events-none p-3 sm:p-5 flex flex-col justify-between">
+        <div class="flex justify-between items-start gap-3">
+            <div class="flex flex-col gap-2">
+                <div class="glass-panel rounded-xl px-3.5 py-2 flex items-center gap-3.5">
+                    <div>
+                        <span class="text-[10px] text-zinc-400 font-bold block uppercase">生存者</span>
+                        <span id="hudAliveCount" class="text-lg sm:text-xl font-black text-white">6<span class="text-xs text-zinc-500 font-normal">/6</span></span>
+                    </div>
+                    <div class="h-7 w-[1px] bg-zinc-800"></div>
+                    <div>
+                        <span class="text-[10px] text-zinc-400 font-bold block uppercase">安全地帯</span>
+                        <span id="hudZoneStatus" class="text-xs sm:text-sm font-extrabold text-emerald-400">安定</span>
+                    </div>
+                </div>
+                <div id="killLogContainer" class="flex flex-col gap-1 max-w-[230px]"></div>
+            </div>
+
+            <div class="glass-panel rounded-xl p-2.5 sm:p-3 w-40 sm:w-52">
+                <div class="text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5 flex justify-between">
+                    <span>ランキング</span>
+                    <span>長さ</span>
+                </div>
+                <div id="hudLeaderboard" class="flex flex-col gap-1 text-xs"></div>
+            </div>
+        </div>
+
+        <div id="outsideZoneWarning" class="hidden self-center px-5 py-2 rounded-full bg-red-500/25 border border-red-500 text-red-100 text-xs sm:text-sm font-black tracking-wider animate-pulse">
+            ⚠ 安全地帯の外です！急いで内側へ戻ってください！
+        </div>
+
+        <div class="flex justify-between items-end gap-2">
+            <div id="playerStatusBox" class="glass-panel rounded-xl px-4 py-2.5 flex flex-col gap-1">
+                <div class="flex items-baseline gap-2">
+                    <span class="text-[10px] text-zinc-400 font-bold">SCORE</span>
+                    <span id="hudMyScore" class="text-xl font-black text-white font-mono">100</span>
+                </div>
+                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス移動: 方向転換 / クリック・Space長押し: ブースト</p>
+                <p class="text-[10px] text-zinc-400 sm:hidden">スワイプ: 移動 / 画面長押し: ブースト</p>
+            </div>
+
+            <div class="glass-panel rounded-full p-1.5 shadow-2xl ml-auto">
+                <canvas id="minimapCanvas" width="120" height="120" class="rounded-full bg-zinc-950/90 w-24 h-24 sm:w-32 sm:h-32"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- 脱落時モーダル -->
+    <div id="eliminatedModal" class="hidden fixed inset-0 z-25 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="glass-panel w-full max-w-sm rounded-2xl p-6 text-center flex flex-col gap-4 border border-red-500/30 shadow-2xl">
+            <div>
+                <span class="inline-block px-2.5 py-0.5 rounded-full bg-red-500/20 text-red-400 text-[11px] font-black tracking-wider uppercase mb-1">ELIMINATED</span>
+                <h3 class="text-2xl font-black text-white">脱落しました</h3>
+                <p id="eliminatedReasonText" class="text-xs text-zinc-400 mt-1">他のプレイヤーに撃破されました</p>
+            </div>
+            <div class="flex justify-around py-2.5 px-4 rounded-xl bg-zinc-900/80 border border-zinc-800 text-xs">
+                <div>
+                    <span class="text-zinc-500 block">最終スコア</span>
+                    <span id="elimFinalScore" class="font-mono font-black text-base text-white">0</span>
+                </div>
+                <div class="w-[1px] bg-zinc-800"></div>
+                <div>
+                    <span class="text-zinc-500 block">撃破数</span>
+                    <span id="elimFinalKills" class="font-mono font-black text-base text-white">0</span>
+                </div>
+            </div>
+            <button id="continueSpectateBtn" class="w-full py-3.5 px-4 rounded-xl bg-white text-black font-extrabold text-sm hover:bg-zinc-200 active:scale-[0.98] transition shadow-lg">
+                👁 観戦を続ける
+            </button>
+        </div>
+    </div>
+
+    <!-- 観戦モード専用コントロールバー -->
+    <div id="spectatorControlBar" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-auto w-[92%] max-w-lg">
+        <div class="glass-panel rounded-2xl p-3 border border-white/15 shadow-2xl flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+                <button id="prevSpectateTargetBtn" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-xs font-extrabold text-white transition flex items-center gap-1">
+                    <span>◀</span> 前へ
+                </button>
+
+                <div class="flex flex-col items-center text-center px-2 truncate">
+                    <span class="text-[10px] font-bold text-emerald-400 tracking-wider uppercase flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                        👁 観戦モード
+                    </span>
+                    <span id="spectatingTargetName" class="text-sm sm:text-base font-black text-white truncate max-w-[180px]">
+                        プレイヤー名
+                    </span>
+                </div>
+
+                <button id="nextSpectateTargetBtn" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-xs font-extrabold text-white transition flex items-center gap-1">
+                    次へ <span>▶</span>
+                </button>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80">
+                <button id="toggleOverviewBtn" class="flex-1 py-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-bold text-zinc-200 transition">
+                    🗺 全体マップ俯瞰: OFF
+                </button>
+                <span class="text-[10px] text-zinc-500 hidden sm:inline">←/→キーで視点切替</span>
+                <button id="spectatorLeaveBtn" class="py-1.5 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-[11px] font-bold text-red-300 transition">
+                    退出
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- リザルト画面 -->
+    <div id="resultOverlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="glass-panel w-full max-w-md rounded-2xl p-6 sm:p-8 text-center flex flex-col gap-6 shadow-2xl border border-white/15">
+            <div>
+                <span class="text-xs font-extrabold tracking-widest text-amber-400 uppercase">BATTLE ROYALE FINISHED</span>
+                <h2 id="resultTitle" class="text-3xl sm:text-4xl font-black text-white mt-1">CHAMPION!</h2>
+                <p id="resultSubtitle" class="text-sm text-zinc-300 mt-2 font-bold"></p>
+            </div>
+
+            <div class="bg-zinc-900/80 rounded-xl p-4 border border-zinc-800 text-left">
+                <div class="text-xs font-bold text-zinc-400 mb-3 uppercase tracking-wider">最終結果</div>
+                <div id="finalRankingsList" class="flex flex-col gap-2"></div>
+            </div>
+
+            <div class="flex flex-col gap-2.5">
+                <button id="backToLobbyBtn" class="w-full py-3.5 px-4 rounded-xl bg-white text-black font-black text-sm tracking-wide hover:bg-zinc-200 active:scale-[0.98] transition">
+                    ロビーに戻る
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK & ゲームロジック -->
+    <script type="module">
+        // Firebase は Gemini 環境(設定が自動注入される場合)のみ動的に読み込み、
+        // それ以外は下の P2P(WebRTC)実装で Firestore と同じ API を提供する
+        let doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection;
+
+        // ==========================================
+        // 1. 定数 & カラーパレット定義 (12色)
+        // ==========================================
+        const PALETTE = [
+            { id: 'white',   name: 'ピュアホワイト', hex: '#FFFFFF', glow: 'rgba(255, 255, 255, 0.5)' },
+            { id: 'crimson', name: 'クリムゾンレッド', hex: '#FF3B5C', glow: 'rgba(255, 59, 92, 0.5)' },
+            { id: 'amber',   name: 'サンセットアンバー', hex: '#FF9F1C', glow: 'rgba(255, 159, 28, 0.5)' },
+            { id: 'yellow',  name: 'サイバーイエロー', hex: '#FFE600', glow: 'rgba(255, 230, 0, 0.5)' },
+            { id: 'lime',    name: 'ネオンライム',     hex: '#38E54D', glow: 'rgba(56, 229, 77, 0.5)' },
+            { id: 'emerald', name: 'エメラルドミント', hex: '#00F5D4', glow: 'rgba(0, 245, 212, 0.5)' },
+            { id: 'cyan',    name: 'エレクトリックシアン', hex: '#00BBF9', glow: 'rgba(0, 187, 249, 0.5)' },
+            { id: 'cobalt',  name: 'コバルトブルー',   hex: '#4361EE', glow: 'rgba(67, 97, 238, 0.5)' },
+            { id: 'violet',  name: 'ネオンバイオレット', hex: '#9B5DE5', glow: 'rgba(155, 93, 229, 0.5)' },
+            { id: 'magenta', name: 'ビビッドマゼンタ', hex: '#F15BB5', glow: 'rgba(241, 91, 181, 0.5)' },
+            { id: 'coral',   name: 'パステルコーラル', hex: '#FF85A1', glow: 'rgba(255, 133, 161, 0.5)' },
+            { id: 'silver',  name: 'クールシルバー',   hex: '#94A3B8', glow: 'rgba(148, 163, 184, 0.5)' }
+        ];
+
+        const WORLD_RADIUS = 1800;
+        const MAX_PLAYERS = 6;
+        const INITIAL_SCORE = 100;
+        const BASE_SPEED = 215;
+        const BOOST_SPEED = 375;
+        const TURN_SPEED = 4.3;
+
+        // ==========================================
+        // 2. Firebase 初期化 & 認証
+        // ==========================================
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kurozario-online-v2';
+        let firebaseConfig = null;
+        try {
+            const raw = typeof __firebase_config !== 'undefined' ? __firebase_config : null;
+            firebaseConfig = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : null) : raw;
+        } catch (e) { firebaseConfig = null; }
+
+        let db = null;
+        let auth = null;
+        let currentUserId = null;
+        let isOfflineFallback = false;
+
+        const sessionSuffix = Math.random().toString(36).substring(2, 6);
+
+        // ------------------------------------------
+        // P2P 実装 (PeerJS / WebRTC): ホストが「サーバー」役になり、
+        // Firestore の doc / setDoc / updateDoc / onSnapshot 等と同じ形で動く
+        // ------------------------------------------
+        const P2P = (() => {
+            const PREFIX = 'kz2-';
+            const DEL = () => ({ __del: true });
+            const isDel = (v) => v && typeof v === 'object' && v.__del === true;
+            const clone = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
+
+            let peer = null, role = null, roomCode = null, rootPath = null, myUid = null, hostConn = null;
+            const cache = new Map();
+            const guests = new Set();
+            const listeners = new Set();
+            const acks = new Map();
+            let seq = 0;
+            const api = { onPeerLeft: null };
+
+            const makeRef = (segs, col) => ({ p: segs.join('/'), col, code: segs[5], root: segs.slice(0, 6).join('/') });
+
+            function schedule(l) {
+                if (l.q) return;
+                l.q = true;
+                setTimeout(() => fire(l), 0);
+            }
+            function fire(l) {
+                l.q = false;
+                if (!listeners.has(l)) return;
+                try {
+                    if (l.col) {
+                        const pre = l.path + '/';
+                        const docs = [];
+                        for (const [k, d] of cache) {
+                            if (k.startsWith(pre) && !k.slice(pre.length).includes('/')) {
+                                docs.push({ id: k.slice(pre.length), data: () => d });
+                            }
+                        }
+                        l.cb({ docs, size: docs.length, empty: docs.length === 0, forEach: (f) => docs.forEach(f) });
+                    } else {
+                        const d = cache.get(l.path);
+                        l.cb({ id: l.path.split('/').pop(), exists: () => d != null, data: () => (d == null ? undefined : clone(d)) });
+                    }
+                } catch (e) { console.error('snapshot callback error', e); }
+            }
+            function notify(path) {
+                for (const l of listeners) {
+                    if (l.col) {
+                        if (path.startsWith(l.path + '/') && !path.slice(l.path.length + 1).includes('/')) schedule(l);
+                    } else if (path === l.path) schedule(l);
+                }
+            }
+            function notifyAll() { for (const l of listeners) schedule(l); }
+
+            function applyPatch(obj, patch) {
+                for (const [k, v] of Object.entries(patch)) {
+                    const parts = k.split('.');
+                    let t = obj;
+                    for (let i = 0; i < parts.length - 1; i++) {
+                        if (t[parts[i]] == null || typeof t[parts[i]] !== 'object') t[parts[i]] = {};
+                        t = t[parts[i]];
+                    }
+                    const last = parts[parts.length - 1];
+                    if (isDel(v)) delete t[last]; else t[last] = clone(v);
+                }
+            }
+
+            function broadcast(msg) {
+                for (const g of guests) { try { if (g.conn.open) g.conn.send(msg); } catch (e) {} }
+            }
+
+            function hostApply(op, path, data) {
+                if (op === 'set') {
+                    cache.set(path, clone(data));
+                } else if (op === 'update') {
+                    const cur = cache.get(path);
+                    if (cur == null) return;
+                    applyPatch(cur, data);
+                } else if (op === 'delete') {
+                    cache.delete(path);
+                    if (path === rootPath) {
+                        for (const k of [...cache.keys()]) if (k.startsWith(path + '/')) cache.delete(k);
+                    }
+                }
+                const cur = cache.get(path);
+                broadcast({ t: 'chg', path, data: cur == null ? null : cur });
+                if (op === 'delete' && path === rootPath) notifyAll(); else notify(path);
+            }
+
+            function onGuest(conn) {
+                const g = { conn, uid: null };
+                conn.on('data', (m) => {
+                    if (!m) return;
+                    if (m.t === 'hello') {
+                        g.uid = m.uid;
+                        guests.add(g);
+                        conn.send({ t: 'snap', docs: [...cache.entries()] });
+                    } else if (m.t === 'op' && typeof m.path === 'string' && m.path.startsWith(rootPath)) {
+                        hostApply(m.op, m.path, m.data);
+                        if (m.id) conn.send({ t: 'ack', id: m.id });
+                    }
+                });
+                conn.on('close', () => guestLeft(g));
+                conn.on('error', () => guestLeft(g));
+            }
+
+            function guestLeft(g) {
+                if (!guests.delete(g) || !g.uid) return;
+                const room = cache.get(rootPath);
+                if (room && room.members && room.members[g.uid] && room.status === 'waiting') {
+                    hostApply('update', rootPath, { ['members.' + g.uid]: DEL() });
+                }
+                if (api.onPeerLeft) { try { api.onPeerLeft(g.uid); } catch (e) { console.error(e); } }
+            }
+
+            function teardown() {
+                try { if (hostConn) hostConn.close(); } catch (e) {}
+                for (const g of guests) { try { g.conn.close(); } catch (e) {} }
+                guests.clear();
+                try { if (peer) peer.destroy(); } catch (e) {}
+                for (const [, a] of acks) a.reject(new Error('closed'));
+                acks.clear();
+                peer = null; role = null; hostConn = null; roomCode = null; rootPath = null;
+                cache.clear();
+            }
+
+            async function createHost(ref) {
+                teardown();
+                rootPath = ref.root; roomCode = ref.code;
+                try {
+                    await new Promise((res, rej) => {
+                        const p = new Peer(PREFIX + ref.code);
+                        peer = p;
+                        const to = setTimeout(() => rej(new Error('timeout')), 15000);
+                        p.on('open', () => { clearTimeout(to); res(); });
+                        p.on('error', (e) => { clearTimeout(to); rej(e); });
+                    });
+                } catch (e) { teardown(); throw e; }
+                role = 'host';
+                peer.on('connection', onGuest);
+                peer.on('disconnected', () => { try { peer && peer.reconnect(); } catch (e) {} });
+                peer.on('error', (e) => console.warn('peer error', e));
+            }
+
+            function hostGone() {
+                if (role !== 'client') return;
+                cache.clear();
+                notifyAll();
+                setTimeout(teardown, 80);
+            }
+
+            async function joinHost(ref) {
+                teardown();
+                rootPath = ref.root; roomCode = ref.code;
+                try {
+                    await new Promise((res, rej) => {
+                        const p = new Peer();
+                        peer = p;
+                        let done = false;
+                        const to = setTimeout(() => rej(Object.assign(new Error('timeout'), { type: 'timeout' })), 15000);
+                        p.on('error', (e) => { if (!done) { clearTimeout(to); rej(e); } else console.warn('peer error', e); });
+                        p.on('open', () => {
+                            const c = p.connect(PREFIX + ref.code, { reliable: true });
+                            hostConn = c;
+                            c.on('open', () => c.send({ t: 'hello', uid: myUid }));
+                            c.on('data', (m) => {
+                                if (!m) return;
+                                if (m.t === 'snap') {
+                                    cache.clear();
+                                    m.docs.forEach(([k, v]) => cache.set(k, v));
+                                    if (!done) { done = true; clearTimeout(to); role = 'client'; res(); }
+                                    notifyAll();
+                                } else if (m.t === 'chg') {
+                                    if (m.data == null) {
+                                        cache.delete(m.path);
+                                        if (m.path === rootPath) { for (const k of [...cache.keys()]) cache.delete(k); notifyAll(); return; }
+                                    } else {
+                                        cache.set(m.path, m.data);
+                                    }
+                                    notify(m.path);
+                                } else if (m.t === 'ack') {
+                                    const a = acks.get(m.id);
+                                    if (a) { acks.delete(m.id); a.resolve(); }
+                                }
+                            });
+                            c.on('close', () => { if (!done) { clearTimeout(to); rej(new Error('closed')); } else hostGone(); });
+                            c.on('error', (e) => { if (!done) { clearTimeout(to); rej(e); } });
+                        });
+                    });
+                } catch (e) { teardown(); throw e; }
+            }
+
+            function clientSend(op, path, data, wantAck) {
+                if (!hostConn || !hostConn.open) return Promise.reject(new Error('not connected'));
+                const msg = { t: 'op', op, path, data: data === undefined ? null : data };
+                if (!wantAck) { hostConn.send(msg); return Promise.resolve(); }
+                const id = ++seq;
+                msg.id = id;
+                return new Promise((resolve, reject) => {
+                    const to = setTimeout(() => { acks.delete(id); reject(new Error('ack timeout')); }, 8000);
+                    acks.set(id, { resolve: () => { clearTimeout(to); resolve(); }, reject: (e) => { clearTimeout(to); reject(e); } });
+                    hostConn.send(msg);
+                });
+            }
+
+            api.setUser = (uid) => { myUid = uid; };
+            api.doc = (_db, ...segs) => makeRef(segs, false);
+            api.collection = (_db, ...segs) => makeRef(segs, true);
+            api.deleteField = DEL;
+
+            api.getDoc = async (ref) => {
+                if (role === null || roomCode !== ref.code) {
+                    try { await joinHost(ref); }
+                    catch (e) {
+                        if (e && e.type === 'peer-unavailable') return { exists: () => false, data: () => undefined };
+                        throw e;
+                    }
+                }
+                const d = cache.get(ref.p);
+                return { id: ref.p.split('/').pop(), exists: () => d != null, data: () => (d == null ? undefined : clone(d)) };
+            };
+
+            api.setDoc = async (ref, data) => {
+                if (role === 'host' && ref.p.startsWith(rootPath)) { hostApply('set', ref.p, data); return; }
+                if (role === 'client') { await clientSend('set', ref.p, data, ref.p === rootPath); return; }
+                if (role === null && ref.p === ref.root) { await createHost(ref); hostApply('set', ref.p, data); return; }
+                throw new Error('p2p: not connected');
+            };
+
+            api.updateDoc = async (ref, patch) => {
+                if (role === 'host') { hostApply('update', ref.p, patch); return; }
+                if (role === 'client') {
+                    const leaving = patch && isDel(patch['members.' + myUid]);
+                    try { await clientSend('update', ref.p, patch, ref.p === rootPath); }
+                    finally { if (leaving) teardown(); }
+                    return;
+                }
+                throw new Error('p2p: not connected');
+            };
+
+            api.deleteDoc = async (ref) => {
+                if (role === 'host') {
+                    hostApply('delete', ref.p);
+                    if (ref.p === rootPath) setTimeout(teardown, 600);
+                    return;
+                }
+                if (role === 'client') { await clientSend('delete', ref.p, null, false); return; }
+            };
+
+            api.onSnapshot = (ref, cb, err) => {
+                const l = { path: ref.p, col: ref.col, cb, err, q: false };
+                listeners.add(l);
+                schedule(l);
+                return () => { listeners.delete(l); };
+            };
+
+            return api;
+        })();
+
+        function enableP2P() {
+            if (typeof Peer === 'undefined') return false;
+            ({ doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection } = P2P);
+            db = { p2p: true };
+            isOfflineFallback = false;
+            currentUserId = 'p2p_' + Math.random().toString(36).substring(2, 9);
+            P2P.setUser(currentUserId);
+            return true;
+        }
+
+        function setOfflineFallback(dot, statusText, label) {
+            isOfflineFallback = true;
+            db = null;
+            currentUserId = 'local_' + Math.random().toString(36).substring(2, 9);
+            dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+            statusText.textContent = label;
+        }
+
+        async function initFirebase() {
+            const dot = document.getElementById('connectionDot');
+            const statusText = document.getElementById('connectionStatusText');
+
+            // Firebase 設定がある場合 (Gemini 上など) は従来どおり Firebase を使う
+            if (firebaseConfig && firebaseConfig.apiKey) {
+                try {
+                    const [{ initializeApp }, { getAuth, signInAnonymously, signInWithCustomToken }, fs] = await Promise.all([
+                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
+                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
+                        import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
+                    ]);
+                    ({ doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection } = fs);
+
+                    const app = initializeApp(firebaseConfig);
+                    auth = getAuth(app);
+                    db = fs.getFirestore(app);
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    const uid = auth.currentUser ? auth.currentUser.uid : Math.random().toString(36).substring(2, 10);
+                    currentUserId = `${uid}_${sessionSuffix}`;
+                    dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                    statusText.textContent = 'オンラインマルチプレイ対応完了';
+                    return;
+                } catch (err) {
+                    console.warn("Firebase init failed, trying P2P:", err);
+                }
+            }
+
+            // Firebase が使えない場合は P2P(WebRTC)でオンライン対戦
+            if (enableP2P()) {
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                statusText.textContent = 'オンライン対戦対応 (P2P接続)';
+            } else {
+                setOfflineFallback(dot, statusText, 'ローカルモード (AI対戦のみ)');
+            }
+        }
+
+        // 切断したプレイヤーはホスト側で脱落扱いにする
+        P2P.onPeerLeft = (uid) => {
+            if (state.isHost && state.screen === 'playing' && state.snakes[uid] && state.snakes[uid].alive) {
+                eliminateSnake(state.snakes[uid], null, '接続が切れました');
+            }
+        };
+
+        // ==========================================
+        // 3. アプリケーション状態管理
+        // ==========================================
+        const state = {
+            screen: 'lobby', // 'lobby' | 'playing' | 'result'
+            playerName: '',
+            selectedColor: PALETTE[0],
+            roomId: null,
+            isHost: false,
+            isSpectatorRole: false,
+            roomData: null,
+            unsubscribeRoom: null,
+            unsubscribeSnakes: null,
+
+            snakes: {},
+            remoteTargets: {},
+            candies: [],
+            zoneRadius: WORLD_RADIUS,
+            gameStartTime: 0,
+            elapsedTime: 0,
+            myInputAngle: 0,
+            isBoosting: false,
+            camera: { x: 0, y: 0, zoom: 1 },
+            eliminationOrder: [],
+            lastSyncTime: 0,
+            lastCandySyncTime: 0,
+
+            spectatingTargetId: null,
+            spectatorOverview: false,
+            eliminatedModalShown: false
+        };
+
+        // ==========================================
+        // 4. UI 要素初期化 & ローカル保存名前復元
+        // ==========================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const minimapCanvas = document.getElementById('minimapCanvas');
+        const minimapCtx = minimapCanvas.getContext('2d');
+
+        const nameInput = document.getElementById('playerNameInput');
+        try {
+            const savedName = localStorage.getItem('kurozario_player_name');
+            if (savedName) nameInput.value = savedName;
+        } catch (e) {}
+
+        nameInput.addEventListener('input', () => {
+            try {
+                localStorage.setItem('kurozario_player_name', nameInput.value.trim());
+            } catch (e) {}
+        });
+
+        const colorGrid = document.getElementById('colorGrid');
+        const selectedColorName = document.getElementById('selectedColorName');
+
+        PALETTE.forEach((color, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `color-swatch w-9 h-9 rounded-full mx-auto focus:outline-none ${idx === 0 ? 'selected' : ''}`;
+            btn.style.backgroundColor = color.hex;
+            btn.title = color.name;
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.color-swatch').forEach(el => el.classList.remove('selected'));
+                btn.classList.add('selected');
+                state.selectedColor = color;
+                selectedColorName.textContent = color.name;
+            });
+            colorGrid.appendChild(btn);
+        });
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const bgClass = type === 'error'
+                ? 'bg-red-500/95 text-white'
+                : (type === 'success' ? 'bg-emerald-500/95 text-black' : 'bg-zinc-800/95 text-white border border-zinc-700');
+            toast.className = `px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-xl backdrop-blur-md transition-all duration-300 transform translate-y-0 opacity-100 ${bgClass}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const invitedRoomId = urlParams.get('room');
+        if (invitedRoomId && invitedRoomId.trim().length > 0) {
+            const cleanId = invitedRoomId.trim().toUpperCase();
+            document.getElementById('joinCreateActions').classList.add('hidden');
+            document.getElementById('directInviteAction').classList.remove('hidden');
+            document.getElementById('directInviteAction').classList.add('flex');
+            document.getElementById('inviteRoomIdDisplay').textContent = cleanId;
+        }
+
+        document.getElementById('cancelInviteBtn').addEventListener('click', () => {
+            document.getElementById('directInviteAction').classList.add('hidden');
+            document.getElementById('directInviteAction').classList.remove('flex');
+            document.getElementById('joinCreateActions').classList.remove('hidden');
+            try {
+                window.history.replaceState({}, document.title, window.location.pathname);
+            } catch (e) {}
+        });
+
+        // ==========================================
+        // 5. ルーム作成・参加・ロビー同期ロジック
+        // ==========================================
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 6; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return code;
+        }
+
+        function getPlayerName() {
+            const raw = nameInput.value.trim();
+            return raw || `プレイヤー${Math.floor(Math.random() * 90 + 10)}`;
+        }
+
+        function updateBrowserUrlWithRoom(roomId) {
+            try {
+                const newUrl = `${window.location.pathname}?room=${roomId}`;
+                window.history.replaceState({}, document.title, newUrl);
+            } catch (e) {}
+        }
+
+        document.getElementById('createRoomBtn').addEventListener('click', async () => {
+            if (!currentUserId) return;
+            state.playerName = getPlayerName();
+            const newRoomId = generateRoomCode();
+            state.roomId = newRoomId;
+            state.isHost = true;
+            state.isSpectatorRole = false;
+
+            const initialMembers = {
+                [currentUserId]: {
+                    id: currentUserId,
+                    name: state.playerName,
+                    color: state.selectedColor.hex,
+                    role: 'player',
+                    isBot: false,
+                    joinedAt: Date.now()
+                }
+            };
+
+            const roomPayload = {
+                roomId: newRoomId,
+                hostId: currentUserId,
+                status: 'waiting',
+                members: initialMembers,
+                createdAt: Date.now(),
+                zoneRadius: WORLD_RADIUS,
+                candies: [],
+                eliminationOrder: [],
+                winner: null,
+                finalRankings: []
+            };
+
+            if (!isOfflineFallback && db) {
+                try {
+                    const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', newRoomId);
+                    await setDoc(roomRef, roomPayload);
+                    subscribeToRoom(newRoomId);
+                    updateBrowserUrlWithRoom(newRoomId);
+                } catch (e) {
+                    console.error("Create room error:", e);
+                    showToast('ルーム作成エラー。オフラインモードで起動します。', 'error');
+                    state.roomData = roomPayload;
+                    enterWaitingLobby();
+                }
+            } else {
+                state.roomData = roomPayload;
+                enterWaitingLobby();
+            }
+        });
+
+        async function joinExistingRoom(targetRoomId, asSpectator = false) {
+            if (!currentUserId) return;
+            const code = targetRoomId.trim().toUpperCase();
+            if (code.length < 4) {
+                showToast('ルームIDを入力してください', 'error');
+                return;
+            }
+            state.playerName = getPlayerName();
+
+            if (isOfflineFallback || !db) {
+                showToast('現在オフラインモードのためオンライン参加できません', 'error');
+                return;
+            }
+
+            try {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', code);
+                const snap = await getDoc(roomRef);
+                if (!snap.exists()) {
+                    showToast('指定されたルームが見つかりません。IDを確認してください。', 'error');
+                    return;
+                }
+                const data = snap.data();
+                const members = { ...(data.members || {}) };
+
+                let finalRole = asSpectator ? 'spectator' : 'player';
+                if (data.status !== 'waiting') {
+                    finalRole = 'spectator';
+                    showToast('現在バトル進行中のため、観戦モードで入室します！', 'info');
+                } else if (finalRole === 'player') {
+                    const activePlayers = Object.values(members).filter(m => m.role === 'player' && m.id !== currentUserId);
+                    if (activePlayers.length >= MAX_PLAYERS) {
+                        finalRole = 'spectator';
+                        showToast('対戦枠(6人)が満員のため、観戦者として入室します', 'info');
+                    }
+                }
+
+                state.roomId = code;
+                state.isHost = (data.hostId === currentUserId);
+                state.isSpectatorRole = (finalRole === 'spectator');
+
+                members[currentUserId] = {
+                    id: currentUserId,
+                    name: state.playerName,
+                    color: state.selectedColor.hex,
+                    role: finalRole,
+                    isBot: false,
+                    joinedAt: Date.now()
+                };
+
+                await updateDoc(roomRef, { members });
+                subscribeToRoom(code);
+                updateBrowserUrlWithRoom(code);
+
+                if (data.status === 'playing') {
+                    startMatchLocally(data);
+                }
+            } catch (e) {
+                console.error("Join room error:", e);
+                showToast('ルームへの参加に失敗しました', 'error');
+            }
+        }
+
+        document.getElementById('joinRoomBtn').addEventListener('click', () => {
+            joinExistingRoom(document.getElementById('roomCodeInput').value, false);
+        });
+        document.getElementById('joinSpectateBtn').addEventListener('click', () => {
+            joinExistingRoom(document.getElementById('roomCodeInput').value, true);
+        });
+        document.getElementById('joinInvitedRoomBtn').addEventListener('click', () => {
+            joinExistingRoom(invitedRoomId, false);
+        });
+        document.getElementById('spectateInvitedRoomBtn').addEventListener('click', () => {
+            joinExistingRoom(invitedRoomId, true);
+        });
+
+        function copyToClipboard(text, successMsg) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => showToast(successMsg, 'success')).catch(() => fallbackCopy(text, successMsg));
+            } else {
+                fallbackCopy(text, successMsg);
+            }
+        }
+
+        function fallbackCopy(text, successMsg) {
+            const tempInput = document.createElement('input');
+            tempInput.value = text;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showToast(successMsg, 'success');
+        }
+
+        document.getElementById('copyLinkBtn').addEventListener('click', () => {
+            const baseUrl = window.location.href.split('?')[0];
+            const shareUrl = `${baseUrl}?room=${state.roomId}`;
+            copyToClipboard(shareUrl, '招待リンクをコピーしました！フレンドに送ってください');
+        });
+
+        document.getElementById('copyCodeBtn').addEventListener('click', () => {
+            copyToClipboard(state.roomId, `ルームID「${state.roomId}」をコピーしました！`);
+        });
+
+        async function switchLobbyRole(newRole) {
+            if (!state.roomData || !state.roomId) return;
+            const members = { ...state.roomData.members };
+            if (newRole === 'player') {
+                const playerCount = Object.values(members).filter(m => m.role === 'player' && m.id !== currentUserId).length;
+                if (playerCount >= MAX_PLAYERS) {
+                    showToast('プレイヤー枠が満員(6人)です', 'error');
+                    return;
+                }
+            }
+            state.isSpectatorRole = (newRole === 'spectator');
+            if (members[currentUserId]) {
+                members[currentUserId].role = newRole;
+            }
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, { members }).catch(() => {});
+            } else {
+                state.roomData.members = members;
+                enterWaitingLobby();
+            }
+        }
+
+        document.getElementById('rolePlayerBtn').addEventListener('click', () => switchLobbyRole('player'));
+        document.getElementById('roleSpectatorBtn').addEventListener('click', () => switchLobbyRole('spectator'));
+
+        function subscribeToRoom(roomId) {
+            if (state.unsubscribeRoom) state.unsubscribeRoom();
+            if (state.unsubscribeSnakes) state.unsubscribeSnakes();
+
+            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', roomId);
+            const snakesColRef = collection(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', roomId, 'snakes');
+
+            state.unsubscribeRoom = onSnapshot(roomRef, (snapshot) => {
+                if (!snapshot.exists()) {
+                    showToast('ホストがルームを解散しました', 'error');
+                    resetToTitle();
+                    return;
+                }
+                const data = snapshot.data();
+                state.roomData = data;
+                state.isHost = (data.hostId === currentUserId);
+
+                if (data.status === 'waiting') {
+                    if (state.screen !== 'lobby') {
+                        document.getElementById('resultOverlay').classList.add('hidden');
+                        document.getElementById('gameHud').classList.add('hidden');
+                        document.getElementById('spectatorControlBar').classList.add('hidden');
+                        document.getElementById('eliminatedModal').classList.add('hidden');
+                        document.getElementById('lobbyOverlay').classList.remove('hidden');
+                        state.screen = 'lobby';
+                    }
+                    enterWaitingLobby();
+                } else if (data.status === 'playing') {
+                    if (state.screen === 'lobby') {
+                        startMatchLocally(data);
+                    } else if (state.screen === 'playing') {
+                        if (!state.isHost) {
+                            state.zoneRadius = data.zoneRadius || WORLD_RADIUS;
+                            if (data.candies) {
+                                state.candies = data.candies;
+                            }
+                            if (data.eliminationOrder) {
+                                state.eliminationOrder = data.eliminationOrder;
+                            }
+                        }
+                    }
+                } else if (data.status === 'finished') {
+                    if (state.screen !== 'result') {
+                        showMatchResult(data);
+                    }
+                }
+            }, (err) => {
+                console.error("Room snapshot error:", err);
+            });
+
+            state.unsubscribeSnakes = onSnapshot(snakesColRef, (querySnap) => {
+                if (state.screen !== 'playing') return;
+                querySnap.forEach((docSnap) => {
+                    const remoteSnake = docSnap.data();
+                    const id = remoteSnake.id;
+                    const isLocallyControlled = (id === currentUserId && !state.isSpectatorRole) || (state.isHost && remoteSnake.isBot);
+
+                    if (!isLocallyControlled) {
+                        if (!state.snakes[id]) {
+                            state.snakes[id] = JSON.parse(JSON.stringify(remoteSnake));
+                        } else {
+                            if (state.snakes[id].alive && !remoteSnake.alive) {
+                                addKillLog(`${remoteSnake.name} が脱落した`);
+                            }
+                            state.snakes[id].alive = remoteSnake.alive;
+                            state.snakes[id].score = remoteSnake.score;
+                            state.snakes[id].kills = remoteSnake.kills || 0;
+                            state.remoteTargets[id] = {
+                                x: remoteSnake.x,
+                                y: remoteSnake.y,
+                                angle: remoteSnake.angle,
+                                segments: remoteSnake.segments || []
+                            };
+                        }
+                    }
+                });
+            }, (err) => {
+                console.error("Snakes snapshot error:", err);
+            });
+        }
+
+        function enterWaitingLobby() {
+            document.getElementById('setupSection').classList.add('hidden');
+            document.getElementById('waitingRoomSection').classList.remove('hidden');
+            document.getElementById('waitingRoomSection').classList.add('flex');
+            document.getElementById('currentRoomIdDisplay').textContent = state.roomId;
+
+            const pBtn = document.getElementById('rolePlayerBtn');
+            const sBtn = document.getElementById('roleSpectatorBtn');
+            if (state.isSpectatorRole) {
+                sBtn.className = 'px-3 py-1 rounded-md text-xs font-extrabold transition bg-emerald-500 text-black';
+                pBtn.className = 'px-3 py-1 rounded-md text-xs font-extrabold transition text-zinc-400 hover:text-white';
+            } else {
+                pBtn.className = 'px-3 py-1 rounded-md text-xs font-extrabold transition bg-white text-black';
+                sBtn.className = 'px-3 py-1 rounded-md text-xs font-extrabold transition text-zinc-400 hover:text-white';
+            }
+
+            if (state.isHost) {
+                document.getElementById('hostControls').classList.remove('hidden');
+                document.getElementById('hostControls').classList.add('flex');
+                document.getElementById('guestWaitingMsg').classList.add('hidden');
+            } else {
+                document.getElementById('hostControls').classList.add('hidden');
+                document.getElementById('guestWaitingMsg').classList.remove('hidden');
+            }
+            renderLobbyMembers();
+        }
+
+        function renderLobbyMembers() {
+            if (!state.roomData || !state.roomData.members) return;
+            const listEl = document.getElementById('lobbyPlayerList');
+            const specEl = document.getElementById('lobbySpectatorList');
+            listEl.innerHTML = '';
+            specEl.innerHTML = '';
+
+            const allMembers = Object.values(state.roomData.members).sort((a, b) => a.joinedAt - b.joinedAt);
+            const players = allMembers.filter(m => m.role === 'player');
+            const spectators = allMembers.filter(m => m.role === 'spectator');
+
+            document.getElementById('playerCountBadge').textContent = `${players.length} / ${MAX_PLAYERS}`;
+
+            players.forEach(p => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between px-3.5 py-2 rounded-xl bg-zinc-900/90 border border-zinc-800/90';
+                const isMe = p.id === currentUserId;
+                const isRoomHost = p.id === state.roomData.hostId;
+
+                row.innerHTML = `
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-3.5 h-3.5 rounded-full" style="background-color: ${p.color}; box-shadow: 0 0 8px ${p.color}80;"></span>
+                        <span class="text-sm font-bold text-white">${escapeHtml(p.name)}</span>
+                        ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 font-bold">あなた</span>' : ''}
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        ${isRoomHost ? '<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-extrabold border border-amber-500/30">HOST</span>' : ''}
+                        ${p.isBot ? '<span class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 font-bold">AI BOT</span>' : ''}
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+
+            if (spectators.length > 0) {
+                spectators.forEach(s => {
+                    const badge = document.createElement('span');
+                    badge.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 font-semibold';
+                    badge.innerHTML = `<span>👁</span> ${escapeHtml(s.name)}${s.id === currentUserId ? ' (あなた)' : ''}`;
+                    specEl.appendChild(badge);
+                });
+            }
+        }
+
+        const BOT_NAMES = ['クロボット', 'シャドウ', 'ノヴァ', 'ゼロ', 'エクリプス', 'ファントム'];
+        document.getElementById('addBotBtn').addEventListener('click', async () => {
+            if (!state.isHost || !state.roomData) return;
+            const members = { ...state.roomData.members };
+            const playerCount = Object.values(members).filter(m => m.role === 'player').length;
+            if (playerCount >= MAX_PLAYERS) {
+                showToast('バトル参加枠は最大6人です', 'error');
+                return;
+            }
+            const usedColors = Object.values(members).map(p => p.color);
+            const availColors = PALETTE.filter(c => !usedColors.includes(c.hex));
+            const chosenColor = availColors.length > 0 ? availColors[Math.floor(Math.random() * availColors.length)].hex : PALETTE[Math.floor(Math.random() * PALETTE.length)].hex;
+
+            const botId = 'bot_' + Math.random().toString(36).substring(2, 7);
+            const usedNames = Object.values(members).map(p => p.name);
+            const botName = BOT_NAMES.find(n => !usedNames.includes(n)) || `BOT-${playerCount + 1}`;
+
+            members[botId] = {
+                id: botId,
+                name: botName,
+                color: chosenColor,
+                role: 'player',
+                isBot: true,
+                joinedAt: Date.now()
+            };
+
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, { members });
+            } else {
+                state.roomData.members = members;
+                renderLobbyMembers();
+            }
+        });
+
+        document.getElementById('removeBotBtn').addEventListener('click', async () => {
+            if (!state.isHost || !state.roomData) return;
+            const members = { ...state.roomData.members };
+            const botIds = Object.keys(members).filter(id => members[id].isBot);
+            if (botIds.length === 0) return;
+
+            delete members[botIds[botIds.length - 1]];
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, { members });
+            } else {
+                state.roomData.members = members;
+                renderLobbyMembers();
+            }
+        });
+
+        async function leaveCurrentRoom() {
+            if (state.unsubscribeRoom) state.unsubscribeRoom();
+            if (state.unsubscribeSnakes) state.unsubscribeSnakes();
+            if (!isOfflineFallback && db && state.roomId && state.roomData) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                if (state.isHost) {
+                    await deleteDoc(roomRef).catch(() => {});
+                } else {
+                    await updateDoc(roomRef, { [`members.${currentUserId}`]: deleteField() }).catch(() => {});
+                }
+            }
+            resetToTitle();
+        }
+
+        document.getElementById('leaveRoomBtn').addEventListener('click', leaveCurrentRoom);
+        document.getElementById('spectatorLeaveBtn').addEventListener('click', leaveCurrentRoom);
+
+        function resetToTitle() {
+            state.roomId = null;
+            state.roomData = null;
+            state.isHost = false;
+            state.isSpectatorRole = false;
+            state.screen = 'lobby';
+            document.getElementById('waitingRoomSection').classList.add('hidden');
+            document.getElementById('waitingRoomSection').classList.remove('flex');
+            document.getElementById('setupSection').classList.remove('hidden');
+            document.getElementById('resultOverlay').classList.add('hidden');
+            document.getElementById('gameHud').classList.add('hidden');
+            document.getElementById('spectatorControlBar').classList.add('hidden');
+            document.getElementById('eliminatedModal').classList.add('hidden');
+            document.getElementById('lobbyOverlay').classList.remove('hidden');
+            try {
+                window.history.replaceState({}, document.title, window.location.pathname);
+            } catch (e) {}
+        }
+
+        // ==========================================
+        // 6. ゲーム開始初期化 & ワールド構築
+        // ==========================================
+        document.getElementById('startGameBtn').addEventListener('click', async () => {
+            if (!state.isHost || !state.roomData) return;
+            const playersList = Object.values(state.roomData.members || {}).filter(m => m.role === 'player');
+            if (playersList.length < 2) {
+                showToast('対戦するにはプレイヤーが最低2人必要です（AIボットを追加できます）', 'error');
+                return;
+            }
+
+            const initialSnakes = {};
+            const spawnRadius = WORLD_RADIUS * 0.55;
+            playersList.forEach((p, index) => {
+                const angle = (Math.PI * 2 / playersList.length) * index;
+                const sx = Math.cos(angle) * spawnRadius;
+                const sy = Math.sin(angle) * spawnRadius;
+                const dirAngle = angle + Math.PI;
+
+                const segments = [];
+                for (let i = 0; i < 18; i++) {
+                    segments.push({
+                        x: Math.round(sx - Math.cos(dirAngle) * (i * 8)),
+                        y: Math.round(sy - Math.sin(dirAngle) * (i * 8))
+                    });
+                }
+
+                initialSnakes[p.id] = {
+                    id: p.id,
+                    name: p.name,
+                    color: p.color,
+                    isBot: Boolean(p.isBot),
+                    alive: true,
+                    x: Math.round(sx),
+                    y: Math.round(sy),
+                    angle: Number(dirAngle.toFixed(2)),
+                    score: INITIAL_SCORE,
+                    segments: segments,
+                    kills: 0
+                };
+            });
+
+            const initialCandies = generateInitialCandies(250, WORLD_RADIUS * 0.92);
+
+            const matchUpdate = {
+                status: 'playing',
+                gameStartTime: Date.now(),
+                zoneRadius: WORLD_RADIUS,
+                initialSnakes: initialSnakes,
+                candies: initialCandies,
+                eliminationOrder: [],
+                winner: null,
+                finalRankings: []
+            };
+
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                const writePromises = Object.values(initialSnakes).map(s => {
+                    const sRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId, 'snakes', s.id);
+                    return setDoc(sRef, s);
+                });
+                await Promise.all(writePromises);
+                await updateDoc(roomRef, matchUpdate);
+            } else {
+                Object.assign(state.roomData, matchUpdate);
+                startMatchLocally(state.roomData);
+            }
+        });
+
+        function generateInitialCandies(count, maxRadius) {
+            const list = [];
+            for (let i = 0; i < count; i++) {
+                const r = Math.sqrt(Math.random()) * maxRadius;
+                const theta = Math.random() * Math.PI * 2;
+                const colorObj = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+                list.push({
+                    id: 'c_' + i + '_' + Math.random().toString(36).substring(2, 6),
+                    x: Math.round(Math.cos(theta) * r),
+                    y: Math.round(Math.sin(theta) * r),
+                    value: Math.random() < 0.16 ? 18 : 8,
+                    color: colorObj.hex
+                });
+            }
+            return list;
+        }
+
+        function startMatchLocally(data) {
+            state.screen = 'playing';
+            state.snakes = JSON.parse(JSON.stringify(data.initialSnakes || {}));
+            state.remoteTargets = {};
+            state.candies = JSON.parse(JSON.stringify(data.candies || []));
+            state.zoneRadius = data.zoneRadius || WORLD_RADIUS;
+            state.gameStartTime = data.gameStartTime || Date.now();
+            state.eliminationOrder = data.eliminationOrder || [];
+            state.isBoosting = false;
+            state.eliminatedModalShown = false;
+            state.spectatorOverview = false;
+
+            document.getElementById('lobbyOverlay').classList.add('hidden');
+            document.getElementById('resultOverlay').classList.add('hidden');
+            document.getElementById('eliminatedModal').classList.add('hidden');
+            document.getElementById('gameHud').classList.remove('hidden');
+            document.getElementById('killLogContainer').innerHTML = '';
+
+            const me = state.snakes[currentUserId];
+            if (me && !state.isSpectatorRole) {
+                state.myInputAngle = me.angle;
+                state.camera.x = me.x;
+                state.camera.y = me.y;
+                document.getElementById('playerStatusBox').classList.remove('hidden');
+                document.getElementById('spectatorControlBar').classList.add('hidden');
+            } else {
+                activateSpectatorMode();
+            }
+        }
+
+        // ==========================================
+        // 7. 観戦モード制御
+        // ==========================================
+        function activateSpectatorMode() {
+            document.getElementById('playerStatusBox').classList.add('hidden');
+            document.getElementById('eliminatedModal').classList.add('hidden');
+            document.getElementById('outsideZoneWarning').classList.add('hidden');
+            document.getElementById('spectatorControlBar').classList.remove('hidden');
+            pickValidSpectateTarget(1);
+        }
+
+        function pickValidSpectateTarget(direction = 1) {
+            const aliveSnakes = Object.values(state.snakes).filter(s => s.alive);
+            if (aliveSnakes.length === 0) {
+                state.spectatingTargetId = null;
+                document.getElementById('spectatingTargetName').textContent = '生存者なし';
+                return;
+            }
+            const currentIndex = aliveSnakes.findIndex(s => s.id === state.spectatingTargetId);
+            let nextIndex = 0;
+            if (currentIndex !== -1) {
+                nextIndex = (currentIndex + direction + aliveSnakes.length) % aliveSnakes.length;
+            }
+            const target = aliveSnakes[nextIndex];
+            state.spectatingTargetId = target.id;
+            document.getElementById('spectatingTargetName').textContent = target.name;
+            document.getElementById('spectatingTargetName').style.color = target.color;
+        }
+
+        document.getElementById('continueSpectateBtn').addEventListener('click', () => {
+            activateSpectatorMode();
+        });
+
+        document.getElementById('prevSpectateTargetBtn').addEventListener('click', () => {
+            pickValidSpectateTarget(-1);
+        });
+
+        document.getElementById('nextSpectateTargetBtn').addEventListener('click', () => {
+            pickValidSpectateTarget(1);
+        });
+
+        document.getElementById('toggleOverviewBtn').addEventListener('click', () => {
+            state.spectatorOverview = !state.spectatorOverview;
+            const btn = document.getElementById('toggleOverviewBtn');
+            btn.textContent = state.spectatorOverview ? '🗺 全体マップ俯瞰: ON' : '🗺 全体マップ俯瞰: OFF';
+            btn.className = state.spectatorOverview
+                ? 'flex-1 py-1.5 px-3 rounded-lg bg-emerald-500/20 border border-emerald-500/50 text-[11px] font-extrabold text-emerald-300 transition'
+                : 'flex-1 py-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-bold text-zinc-200 transition';
+        });
+
+        // ==========================================
+        // 8. 入力操作
+        // ==========================================
+        function updateAngleFromPointer(clientX, clientY) {
+            if (state.screen !== 'playing') return;
+            const rect = canvas.getBoundingClientRect();
+            const cx = rect.width / 2;
+            const cy = rect.height / 2;
+            state.myInputAngle = Math.atan2(clientY - cy, clientX - cx);
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            updateAngleFromPointer(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('mousedown', (e) => {
+            if (state.screen === 'playing' && e.button === 0) {
+                state.isBoosting = true;
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            state.isBoosting = false;
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (state.screen !== 'playing') return;
+            if (e.code === 'Space') {
+                state.isBoosting = true;
+            }
+            const isSpectating = !document.getElementById('spectatorControlBar').classList.contains('hidden');
+            if (isSpectating) {
+                if (e.code === 'ArrowLeft') pickValidSpectateTarget(-1);
+                if (e.code === 'ArrowRight') pickValidSpectateTarget(1);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                state.isBoosting = false;
+            }
+        });
+
+        let touchBoostTimer = null;
+        canvas.addEventListener('touchstart', (e) => {
+            if (state.screen !== 'playing') return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            updateAngleFromPointer(touch.clientX, touch.clientY);
+            touchBoostTimer = setTimeout(() => {
+                state.isBoosting = true;
+            }, 180);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (state.screen !== 'playing') return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            updateAngleFromPointer(touch.clientX, touch.clientY);
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            if (touchBoostTimer) clearTimeout(touchBoostTimer);
+            state.isBoosting = false;
+        });
+
+        // ==========================================
+        // 9. ゲーム物理・ルール更新・補間ループ
+        // ==========================================
+        function normalizeAngle(a) {
+            while (a > Math.PI) a -= Math.PI * 2;
+            while (a < -Math.PI) a += Math.PI * 2;
+            return a;
+        }
+
+        function getSnakeRadius(score) {
+            return Math.min(26, 10 + Math.sqrt(Math.max(0, score)) * 0.35);
+        }
+
+        function getTargetSegmentCount(score) {
+            return Math.min(260, Math.floor(14 + Math.max(0, score) * 0.14));
+        }
+
+        function addKillLog(text) {
+            const container = document.getElementById('killLogContainer');
+            const item = document.createElement('div');
+            item.className = 'px-3 py-1 rounded-lg bg-black/70 border border-white/10 text-[11px] font-bold text-zinc-200 backdrop-blur-sm transition-opacity duration-500';
+            item.textContent = text;
+            container.appendChild(item);
+            if (container.children.length > 4) {
+                container.removeChild(container.firstChild);
+            }
+            setTimeout(() => {
+                item.classList.add('opacity-0');
+                setTimeout(() => item.remove(), 500);
+            }, 4000);
+        }
+
+        function spawnCandiesFromDeadSnake(snake) {
+            const dropCount = Math.min(60, Math.max(12, Math.floor(snake.segments.length * 0.75)));
+            const step = Math.max(1, Math.floor(snake.segments.length / dropCount));
+            for (let i = 0; i < snake.segments.length; i += step) {
+                const seg = snake.segments[i];
+                state.candies.push({
+                    id: 'drop_' + Date.now() + '_' + i + '_' + Math.random().toString(36).substring(2, 5),
+                    x: Math.round(seg.x + (Math.random() - 0.5) * 20),
+                    y: Math.round(seg.y + (Math.random() - 0.5) * 20),
+                    value: Math.max(12, Math.floor(snake.score / dropCount)),
+                    color: snake.color
+                });
+            }
+        }
+
+        function updateGame(dt) {
+            if (state.screen !== 'playing') return;
+
+            state.elapsedTime = (Date.now() - state.gameStartTime) / 1000;
+
+            if (state.isHost) {
+                if (state.elapsedTime > 10) {
+                    const shrinkProgress = Math.min(1, (state.elapsedTime - 10) / 85);
+                    state.zoneRadius = WORLD_RADIUS - (WORLD_RADIUS - 160) * shrinkProgress;
+                } else {
+                    state.zoneRadius = WORLD_RADIUS;
+                }
+            }
+
+            const allSnakes = Object.values(state.snakes);
+
+            allSnakes.forEach(snake => {
+                if (!snake.alive) return;
+
+                const isMySnake = (snake.id === currentUserId && !state.isSpectatorRole);
+                const isHostBot = (state.isHost && snake.isBot);
+
+                if (isMySnake || isHostBot) {
+                    let desiredAngle = snake.angle;
+                    let boosting = false;
+
+                    if (isMySnake) {
+                        desiredAngle = state.myInputAngle;
+                        boosting = state.isBoosting && snake.score > 35;
+                    } else if (isHostBot) {
+                        const aiDecision = computeBotAI(snake);
+                        desiredAngle = aiDecision.angle;
+                        boosting = aiDecision.boost && snake.score > 50;
+                    }
+
+                    const diff = normalizeAngle(desiredAngle - snake.angle);
+                    const maxTurn = TURN_SPEED * dt;
+                    if (Math.abs(diff) < maxTurn) {
+                        snake.angle = desiredAngle;
+                    } else {
+                        snake.angle += Math.sign(diff) * maxTurn;
+                    }
+                    snake.angle = normalizeAngle(snake.angle);
+
+                    const speed = boosting ? BOOST_SPEED : BASE_SPEED;
+                    if (boosting) {
+                        snake.score = Math.max(25, snake.score - 18 * dt);
+                        if (Math.random() < 0.14 && snake.segments.length > 5) {
+                            const tail = snake.segments[snake.segments.length - 1];
+                            state.candies.push({
+                                id: 'b_' + Date.now() + Math.random(),
+                                x: Math.round(tail.x),
+                                y: Math.round(tail.y),
+                                value: 4,
+                                color: snake.color
+                            });
+                        }
+                    }
+
+                    snake.x += Math.cos(snake.angle) * speed * dt;
+                    snake.y += Math.sin(snake.angle) * speed * dt;
+
+                    updateSnakeSegments(snake);
+                } else {
+                    const target = state.remoteTargets[snake.id];
+                    if (target) {
+                        const angleDiff = normalizeAngle(target.angle - snake.angle);
+                        snake.angle = normalizeAngle(snake.angle + angleDiff * Math.min(1, 14 * dt));
+
+                        const predX = target.x + Math.cos(snake.angle) * BASE_SPEED * dt;
+                        const predY = target.y + Math.sin(snake.angle) * BASE_SPEED * dt;
+                        snake.x += (predX - snake.x) * Math.min(1, 12 * dt);
+                        snake.y += (predY - snake.y) * Math.min(1, 12 * dt);
+                        updateSnakeSegments(snake);
+                    }
+                }
+
+                const distFromCenter = Math.hypot(snake.x, snake.y);
+                if (distFromCenter > state.zoneRadius) {
+                    if (isMySnake) {
+                        document.getElementById('outsideZoneWarning').classList.remove('hidden');
+                    }
+                    if (isMySnake || isHostBot) {
+                        snake.score -= 42 * dt;
+                        if (snake.score <= 15 && snake.alive) {
+                            eliminateSnake(snake, null, '安全地帯の外で脱落した');
+                        }
+                    }
+                } else if (isMySnake) {
+                    document.getElementById('outsideZoneWarning').classList.add('hidden');
+                }
+            });
+
+            allSnakes.forEach(snake => {
+                if (!snake.alive) return;
+                const headRadius = getSnakeRadius(snake.score);
+                const magnetRadius = headRadius + 24;
+
+                for (let i = state.candies.length - 1; i >= 0; i--) {
+                    const c = state.candies[i];
+                    const dx = snake.x - c.x;
+                    const dy = snake.y - c.y;
+                    const dist = Math.hypot(dx, dy);
+
+                    if (dist < magnetRadius) {
+                        c.x += (dx / (dist || 1)) * 320 * dt;
+                        c.y += (dy / (dist || 1)) * 320 * dt;
+
+                        if (dist < headRadius + 6) {
+                            if ((snake.id === currentUserId && !state.isSpectatorRole) || (state.isHost && snake.isBot)) {
+                                snake.score += c.value;
+                            }
+                            state.candies.splice(i, 1);
+                        }
+                    }
+                }
+            });
+
+            allSnakes.forEach(attacker => {
+                if (!attacker.alive) return;
+                const isLocallyOwned = (attacker.id === currentUserId && !state.isSpectatorRole) || (state.isHost && attacker.isBot);
+                if (!isLocallyOwned) return;
+
+                const attackerRadius = getSnakeRadius(attacker.score);
+
+                allSnakes.forEach(defender => {
+                    if (!defender.alive || attacker.id === defender.id) return;
+                    const defenderRadius = getSnakeRadius(defender.score);
+                    const hitDist = (attackerRadius + defenderRadius) * 0.78;
+
+                    const headDist = Math.hypot(attacker.x - defender.x, attacker.y - defender.y);
+                    if (headDist < hitDist) {
+                        if (attacker.score <= defender.score) {
+                            eliminateSnake(attacker, defender, `${defender.name} に撃破された！`);
+                        }
+                        return;
+                    }
+
+                    for (let i = 2; i < defender.segments.length; i++) {
+                        const seg = defender.segments[i];
+                        const d = Math.hypot(attacker.x - seg.x, attacker.y - seg.y);
+                        if (d < hitDist) {
+                            eliminateSnake(attacker, defender, `${defender.name} に撃破された！`);
+                            return;
+                        }
+                    }
+                });
+            });
+
+            if (state.isHost) {
+                if (state.candies.length < 180 && Math.random() < 0.35) {
+                    const r = Math.sqrt(Math.random()) * (state.zoneRadius * 0.92);
+                    const theta = Math.random() * Math.PI * 2;
+                    const colorObj = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+                    state.candies.push({
+                        id: 'r_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+                        x: Math.round(Math.cos(theta) * r),
+                        y: Math.round(Math.sin(theta) * r),
+                        value: 8,
+                        color: colorObj.hex
+                    });
+                }
+
+                const aliveSnakes = allSnakes.filter(s => s.alive);
+                if (aliveSnakes.length <= 1 && allSnakes.length >= 2) {
+                    finishMatch(aliveSnakes[0] || null);
+                }
+            }
+
+            updateCamera(dt, allSnakes);
+            syncStateToFirestore();
+            updateHudUI();
+        }
+
+        function updateSnakeSegments(snake) {
+            const headRadius = getSnakeRadius(snake.score);
+            const spacing = Math.max(6, headRadius * 0.52);
+
+            if (!snake.segments || snake.segments.length === 0) {
+                snake.segments = [{ x: snake.x, y: snake.y }];
+            } else {
+                snake.segments[0] = { x: snake.x, y: snake.y };
+                for (let i = 1; i < snake.segments.length; i++) {
+                    const prev = snake.segments[i - 1];
+                    const curr = snake.segments[i];
+                    const dx = prev.x - curr.x;
+                    const dy = prev.y - curr.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > spacing) {
+                        const segAngle = Math.atan2(dy, dx);
+                        curr.x = prev.x - Math.cos(segAngle) * spacing;
+                        curr.y = prev.y - Math.sin(segAngle) * spacing;
+                    }
+                }
+            }
+
+            const targetLen = getTargetSegmentCount(snake.score);
+            while (snake.segments.length < targetLen) {
+                const last = snake.segments[snake.segments.length - 1];
+                snake.segments.push({ x: last.x, y: last.y });
+            }
+            if (snake.segments.length > targetLen) {
+                snake.segments.length = targetLen;
+            }
+        }
+
+        function updateCamera(dt, allSnakes) {
+            const mySnake = state.snakes[currentUserId];
+            const isPlayingAlive = (mySnake && mySnake.alive && !state.isSpectatorRole);
+
+            if (isPlayingAlive) {
+                state.camera.x += (mySnake.x - state.camera.x) * 8 * dt;
+                state.camera.y += (mySnake.y - state.camera.y) * 8 * dt;
+                const desiredZoom = Math.max(0.65, Math.min(1.05, 1.05 - (mySnake.score - 100) * 0.00025));
+                state.camera.zoom += (desiredZoom - state.camera.zoom) * 3 * dt;
+            } else {
+                if (state.spectatorOverview) {
+                    state.camera.x += (0 - state.camera.x) * 5 * dt;
+                    state.camera.y += (0 - state.camera.y) * 5 * dt;
+                    const minDim = Math.min(canvas.width, canvas.height);
+                    const overviewZoom = Math.max(0.22, (minDim * 0.44) / Math.max(400, state.zoneRadius));
+                    state.camera.zoom += (overviewZoom - state.camera.zoom) * 4 * dt;
+                } else {
+                    let target = state.snakes[state.spectatingTargetId];
+                    if (!target || !target.alive) {
+                        pickValidSpectateTarget(1);
+                        target = state.snakes[state.spectatingTargetId];
+                    }
+                    if (target) {
+                        state.camera.x += (target.x - state.camera.x) * 7 * dt;
+                        state.camera.y += (target.y - state.camera.y) * 7 * dt;
+                        const desiredZoom = Math.max(0.6, Math.min(0.95, 0.95 - (target.score - 100) * 0.0002));
+                        state.camera.zoom += (desiredZoom - state.camera.zoom) * 3 * dt;
+                    }
+                }
+            }
+        }
+
+        function computeBotAI(bot) {
+            const distFromCenter = Math.hypot(bot.x, bot.y);
+            if (distFromCenter > state.zoneRadius * 0.82) {
+                return {
+                    angle: Math.atan2(-bot.y, -bot.x),
+                    boost: distFromCenter > state.zoneRadius * 0.95
+                };
+            }
+
+            let avoidX = 0, avoidY = 0, danger = false;
+            Object.values(state.snakes).forEach(other => {
+                if (!other.alive || other.id === bot.id) return;
+                for (let i = 0; i < other.segments.length; i += 2) {
+                    const seg = other.segments[i];
+                    const dx = bot.x - seg.x;
+                    const dy = bot.y - seg.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d < 140) {
+                        avoidX += dx / (d || 1);
+                        avoidY += dy / (d || 1);
+                        danger = true;
+                    }
+                }
+            });
+
+            if (danger) {
+                return { angle: Math.atan2(avoidY, avoidX), boost: true };
+            }
+
+            let nearestCandy = null;
+            let minDist = 350;
+            for (let i = 0; i < state.candies.length; i += 2) {
+                const c = state.candies[i];
+                if (Math.hypot(c.x, c.y) > state.zoneRadius * 0.9) continue;
+                const d = Math.hypot(c.x - bot.x, c.y - bot.y);
+                if (d < minDist) {
+                    minDist = d;
+                    nearestCandy = c;
+                }
+            }
+
+            if (nearestCandy) {
+                return {
+                    angle: Math.atan2(nearestCandy.y - bot.y, nearestCandy.x - bot.x),
+                    boost: nearestCandy.value >= 15 && minDist < 180
+                };
+            }
+
+            return {
+                angle: bot.angle + Math.sin(state.elapsedTime * 1.5 + bot.x * 0.01) * 0.4,
+                boost: false
+            };
+        }
+
+        function eliminateSnake(victim, killer, reasonText) {
+            if (!victim.alive) return;
+            victim.alive = false;
+            if (killer) {
+                killer.kills = (killer.kills || 0) + 1;
+            }
+            spawnCandiesFromDeadSnake(victim);
+            addKillLog(`${victim.name} が脱落した`);
+
+            if (!state.eliminationOrder.includes(victim.id)) {
+                state.eliminationOrder.push(victim.id);
+            }
+
+            if (victim.id === currentUserId && !state.eliminatedModalShown) {
+                state.eliminatedModalShown = true;
+                document.getElementById('outsideZoneWarning').classList.add('hidden');
+                document.getElementById('eliminatedReasonText').textContent = reasonText;
+                document.getElementById('elimFinalScore').textContent = Math.max(0, Math.round(victim.score));
+                document.getElementById('elimFinalKills').textContent = victim.kills || 0;
+                document.getElementById('eliminatedModal').classList.remove('hidden');
+            }
+        }
+
+        function syncStateToFirestore() {
+            if (isOfflineFallback || !db || !state.roomId) return;
+            const now = Date.now();
+            if (now - state.lastSyncTime < 90) return;
+            state.lastSyncTime = now;
+
+            const me = state.snakes[currentUserId];
+            if (me && !state.isSpectatorRole) {
+                const mySnakeRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId, 'snakes', currentUserId);
+                setDoc(mySnakeRef, compressSnakeData(me)).catch(() => {});
+            }
+
+            if (state.isHost) {
+                Object.values(state.snakes).forEach(s => {
+                    if (s.isBot) {
+                        const botRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId, 'snakes', s.id);
+                        setDoc(botRef, compressSnakeData(s)).catch(() => {});
+                    }
+                });
+
+                if (now - state.lastCandySyncTime > 400) {
+                    state.lastCandySyncTime = now;
+                    const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                    updateDoc(roomRef, {
+                        zoneRadius: Math.round(state.zoneRadius),
+                        eliminationOrder: state.eliminationOrder,
+                        candies: state.candies.slice(0, 220)
+                    }).catch(() => {});
+                }
+            }
+        }
+
+        function compressSnakeData(s) {
+            const step = s.segments.length > 50 ? 2 : 1;
+            const compactSegs = [];
+            for (let i = 0; i < s.segments.length; i += step) {
+                compactSegs.push({
+                    x: Math.round(s.segments[i].x),
+                    y: Math.round(s.segments[i].y)
+                });
+            }
+            return {
+                id: s.id,
+                name: s.name,
+                color: s.color,
+                isBot: Boolean(s.isBot),
+                alive: Boolean(s.alive),
+                x: Math.round(s.x),
+                y: Math.round(s.y),
+                angle: Number(s.angle.toFixed(2)),
+                score: Math.round(s.score),
+                kills: s.kills || 0,
+                segments: compactSegs
+            };
+        }
+
+        async function finishMatch(winnerSnake) {
+            if (state.screen === 'result') return;
+            const allSnakes = Object.values(state.snakes);
+            const finalOrder = [];
+
+            if (winnerSnake) {
+                finalOrder.push(winnerSnake);
+            }
+            const eliminatedReversed = [...state.eliminationOrder].reverse();
+            eliminatedReversed.forEach(id => {
+                if (state.snakes[id] && (!winnerSnake || id !== winnerSnake.id)) {
+                    finalOrder.push(state.snakes[id]);
+                }
+            });
+            allSnakes.forEach(s => {
+                if (!finalOrder.find(f => f.id === s.id)) {
+                    finalOrder.push(s);
+                }
+            });
+
+            const resultPayload = {
+                status: 'finished',
+                winner: winnerSnake ? { id: winnerSnake.id, name: winnerSnake.name, color: winnerSnake.color } : null,
+                finalRankings: finalOrder.map((s, idx) => ({
+                    rank: idx + 1,
+                    id: s.id,
+                    name: s.name,
+                    color: s.color,
+                    score: Math.round(s.score),
+                    kills: s.kills || 0
+                }))
+            };
+
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, resultPayload).catch(() => {});
+            } else {
+                Object.assign(state.roomData, resultPayload);
+                showMatchResult(state.roomData);
+            }
+        }
+
+        function showMatchResult(data) {
+            state.screen = 'result';
+            document.getElementById('gameHud').classList.add('hidden');
+            document.getElementById('spectatorControlBar').classList.add('hidden');
+            document.getElementById('eliminatedModal').classList.add('hidden');
+            document.getElementById('outsideZoneWarning').classList.add('hidden');
+            document.getElementById('resultOverlay').classList.remove('hidden');
+
+            const isMeWinner = data.winner && data.winner.id === currentUserId;
+            document.getElementById('resultTitle').textContent = isMeWinner ? 'VICTORY!' : 'MATCH FINISHED';
+            document.getElementById('resultSubtitle').textContent = data.winner
+                ? `👑 チャンピオン: ${data.winner.name}`
+                : '引き分け';
+
+            const listEl = document.getElementById('finalRankingsList');
+            listEl.innerHTML = '';
+
+            const rankings = data.finalRankings || [];
+            rankings.forEach(r => {
+                const row = document.createElement('div');
+                row.className = `flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${r.rank === 1 ? 'bg-amber-500/10 border-amber-500/40' : 'bg-zinc-950/70 border-zinc-800/80'}`;
+                row.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <span class="w-6 text-center font-black text-sm ${r.rank === 1 ? 'text-amber-400' : 'text-zinc-500'}">#${r.rank}</span>
+                        <span class="w-3.5 h-3.5 rounded-full" style="background-color: ${r.color}"></span>
+                        <span class="text-sm font-bold text-white">${escapeHtml(r.name)}</span>
+                    </div>
+                    <div class="flex items-center gap-3 text-xs">
+                        <span class="text-zinc-400">${r.kills} キル</span>
+                        <span class="font-mono font-bold text-zinc-200">${r.score}</span>
+                    </div>
+                `;
+                listEl.appendChild(row);
+            });
+        }
+
+        document.getElementById('backToLobbyBtn').addEventListener('click', async () => {
+            if (state.isHost && !isOfflineFallback && db && state.roomId) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, {
+                    status: 'waiting',
+                    zoneRadius: WORLD_RADIUS,
+                    winner: null,
+                    finalRankings: []
+                }).catch(() => {});
+            } else if (isOfflineFallback && state.roomData) {
+                state.roomData.status = 'waiting';
+                document.getElementById('resultOverlay').classList.add('hidden');
+                document.getElementById('lobbyOverlay').classList.remove('hidden');
+                state.screen = 'lobby';
+                enterWaitingLobby();
+            } else {
+                showToast('ホストがロビーに戻すのを待っています...', 'info');
+            }
+        });
+
+        // ==========================================
+        // 10. HUD更新 & キャンバス描画エンジン
+        // ==========================================
+        function updateHudUI() {
+            const allSnakes = Object.values(state.snakes);
+            const aliveSnakes = allSnakes.filter(s => s.alive);
+
+            document.getElementById('hudAliveCount').innerHTML = `${aliveSnakes.length}<span class="text-xs text-zinc-500 font-normal">/${allSnakes.length}</span>`;
+
+            const zoneEl = document.getElementById('hudZoneStatus');
+            if (state.elapsedTime < 10) {
+                zoneEl.textContent = `縮小まで ${Math.ceil(10 - state.elapsedTime)}秒`;
+                zoneEl.className = 'text-xs sm:text-sm font-extrabold text-emerald-400';
+            } else {
+                const pct = Math.round((state.zoneRadius / WORLD_RADIUS) * 100);
+                zoneEl.textContent = `縮小中 (${pct}%)`;
+                zoneEl.className = 'text-xs sm:text-sm font-extrabold text-amber-400';
+            }
+
+            const me = state.snakes[currentUserId];
+            if (me && !state.isSpectatorRole) {
+                document.getElementById('hudMyScore').textContent = Math.max(0, Math.round(me.score));
+            }
+
+            const sorted = [...allSnakes].sort((a, b) => {
+                if (a.alive !== b.alive) return a.alive ? -1 : 1;
+                return b.score - a.score;
+            });
+
+            const lbEl = document.getElementById('hudLeaderboard');
+            lbEl.innerHTML = '';
+            sorted.forEach(s => {
+                const isSpectatingThis = (state.spectatingTargetId === s.id && !document.getElementById('spectatorControlBar').classList.contains('hidden'));
+                const item = document.createElement('div');
+                item.className = `flex items-center justify-between px-1.5 py-0.5 rounded ${isSpectatingThis ? 'bg-white/10 text-white' : (s.alive ? 'text-zinc-200' : 'text-zinc-600 line-through')}`;
+                item.innerHTML = `
+                    <div class="flex items-center gap-1.5 truncate max-w-[110px]">
+                        <span class="w-2 h-2 rounded-full flex-shrink-0" style="background-color: ${s.color}"></span>
+                        <span class="truncate font-semibold">${escapeHtml(s.name)}</span>
+                    </div>
+                    <span class="font-mono font-bold">${s.alive ? Math.round(s.score) : 'DEAD'}</span>
+                `;
+                lbEl.appendChild(item);
+            });
+        }
+
+        function renderGame() {
+            const width = canvas.width;
+            const height = canvas.height;
+
+            ctx.fillStyle = '#0d0e12';
+            ctx.fillRect(0, 0, width, height);
+
+            if (state.screen === 'lobby') {
+                drawBackgroundGrid(ctx, width, height, Date.now() * 0.02, Date.now() * 0.015);
+                return;
+            }
+
+            ctx.save();
+            ctx.translate(width / 2, height / 2);
+            ctx.scale(state.camera.zoom, state.camera.zoom);
+            ctx.translate(-state.camera.x, -state.camera.y);
+
+            drawWorldGrid();
+            drawSafeZone();
+
+            const pulse = 1 + Math.sin(Date.now() * 0.006) * 0.15;
+            const viewHalfW = (width / 2) / state.camera.zoom + 100;
+            const viewHalfH = (height / 2) / state.camera.zoom + 100;
+
+            state.candies.forEach(c => {
+                if (Math.abs(c.x - state.camera.x) > viewHalfW || Math.abs(c.y - state.camera.y) > viewHalfH) return;
+
+                const radius = (c.value >= 15 ? 7.5 : 4.8) * pulse;
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, radius, 0, Math.PI * 2);
+                ctx.fillStyle = c.color;
+                ctx.shadowColor = c.color;
+                ctx.shadowBlur = c.value >= 15 ? 14 : 8;
+                ctx.fill();
+            });
+            ctx.shadowBlur = 0;
+
+            Object.values(state.snakes).forEach(snake => {
+                if (!snake.alive || !snake.segments || snake.segments.length === 0) return;
+                drawSnake(snake);
+            });
+
+            ctx.restore();
+            renderMinimap();
+        }
+
+        function drawBackgroundGrid(context, w, h, offsetX, offsetY) {
+            const gridSize = 60;
+            context.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+            context.lineWidth = 1;
+            const startX = -(offsetX % gridSize);
+            const startY = -(offsetY % gridSize);
+            context.beginPath();
+            for (let x = startX; x < w; x += gridSize) {
+                context.moveTo(x, 0);
+                context.lineTo(x, h);
+            }
+            for (let y = startY; y < h; y += gridSize) {
+                context.moveTo(0, y);
+                context.lineTo(w, y);
+            }
+            context.stroke();
+        }
+
+        function drawWorldGrid() {
+            const gridSize = 80;
+            const bound = WORLD_RADIUS + 200;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (let x = -bound; x <= bound; x += gridSize) {
+                ctx.moveTo(x, -bound);
+                ctx.lineTo(x, bound);
+            }
+            for (let y = -bound; y <= bound; y += gridSize) {
+                ctx.moveTo(-bound, y);
+                ctx.lineTo(bound, y);
+            }
+            ctx.stroke();
+        }
+
+        function drawSafeZone() {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, WORLD_RADIUS * 2.5, 0, Math.PI * 2, false);
+            ctx.arc(0, 0, Math.max(10, state.zoneRadius), 0, Math.PI * 2, true);
+            ctx.fillStyle = 'rgba(220, 38, 38, 0.16)';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(10, state.zoneRadius), 0, Math.PI * 2);
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 5;
+            ctx.setLineDash([18, 12]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+        }
+
+        function drawSnake(snake) {
+            const radius = getSnakeRadius(snake.score);
+            const segs = snake.segments;
+
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            for (let i = segs.length - 1; i >= 0; i--) {
+                const seg = segs[i];
+                const taper = i > segs.length - 6 ? (segs.length - i) / 6 : 1;
+                const r = Math.max(4, radius * (0.75 + 0.25 * taper));
+
+                ctx.beginPath();
+                ctx.arc(seg.x, seg.y, r, 0, Math.PI * 2);
+                ctx.fillStyle = snake.color;
+
+                if (i % 2 === 0) {
+                    ctx.shadowColor = 'rgba(0,0,0,0.4)';
+                    ctx.shadowBlur = 4;
+                } else {
+                    ctx.shadowBlur = 0;
+                }
+                ctx.fill();
+            }
+
+            const head = segs[0];
+            ctx.shadowColor = snake.color;
+            ctx.shadowBlur = 16;
+            ctx.beginPath();
+            ctx.arc(head.x, head.y, radius * 1.05, 0, Math.PI * 2);
+            ctx.fillStyle = snake.color;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            const eyeOffsetAngle = 0.55;
+            const eyeDist = radius * 0.58;
+            const eyeRadius = Math.max(2.5, radius * 0.26);
+
+            [-1, 1].forEach(side => {
+                const ex = head.x + Math.cos(snake.angle + eyeOffsetAngle * side) * eyeDist;
+                const ey = head.y + Math.sin(snake.angle + eyeOffsetAngle * side) * eyeDist;
+
+                ctx.beginPath();
+                ctx.arc(ex, ey, eyeRadius, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+
+                const px = ex + Math.cos(snake.angle) * (eyeRadius * 0.35);
+                const py = ey + Math.sin(snake.angle) * (eyeRadius * 0.35);
+                ctx.beginPath();
+                ctx.arc(px, py, eyeRadius * 0.55, 0, Math.PI * 2);
+                ctx.fillStyle = '#09090b';
+                ctx.fill();
+            });
+
+            ctx.font = '700 13px "Inter", "Noto Sans JP", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+            ctx.fillText(snake.name, head.x, head.y - radius - 10);
+
+            ctx.restore();
+        }
+
+        function renderMinimap() {
+            const size = minimapCanvas.width;
+            const half = size / 2;
+            const scale = (half - 6) / WORLD_RADIUS;
+
+            minimapCtx.clearRect(0, 0, size, size);
+
+            minimapCtx.beginPath();
+            minimapCtx.arc(half, half, half - 4, 0, Math.PI * 2);
+            minimapCtx.fillStyle = 'rgba(24, 24, 30, 0.9)';
+            minimapCtx.fill();
+
+            minimapCtx.beginPath();
+            minimapCtx.arc(half, half, Math.max(2, state.zoneRadius * scale), 0, Math.PI * 2);
+            minimapCtx.strokeStyle = '#ef4444';
+            minimapCtx.lineWidth = 1.5;
+            minimapCtx.stroke();
+
+            Object.values(state.snakes).forEach(s => {
+                if (!s.alive) return;
+                const mx = half + s.x * scale;
+                const my = half + s.y * scale;
+                const isFocus = (s.id === currentUserId && !state.isSpectatorRole) || (s.id === state.spectatingTargetId);
+
+                minimapCtx.beginPath();
+                minimapCtx.arc(mx, my, isFocus ? 4 : 2.8, 0, Math.PI * 2);
+                minimapCtx.fillStyle = s.color;
+                minimapCtx.fill();
+
+                if (isFocus) {
+                    minimapCtx.strokeStyle = '#ffffff';
+                    minimapCtx.lineWidth = 1.5;
+                    minimapCtx.stroke();
+                }
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        // ==========================================
+        // 11. メインアニメーションループ & リサイズ対応
+        // ==========================================
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        let lastFrameTime = performance.now();
+        function gameLoop(now) {
+            const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+            lastFrameTime = now;
+
+            updateGame(dt);
+            renderGame();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.addEventListener('load', async () => {
+            await initFirebase();
+            requestAnimationFrame(gameLoop);
+        });
+    </script>
+</body>
+</html>
