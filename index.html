@@ -272,9 +272,9 @@
                     <span class="text-[10px] text-zinc-400 font-bold">SCORE</span>
                     <span id="hudMyScore" class="text-xl font-black text-white font-mono">100</span>
                 </div>
-                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス / 矢印・WASDキー: 方向転換 / クリック・Space・Shift: ダッシュ</p>
-                <p class="text-[10px] text-zinc-400 sm:hidden">十字キー/スワイプ: 移動 / 画面タップ: ダッシュON・OFF</p>
-                <button id="dpadToggleBtn" type="button" class="pointer-events-auto self-start mt-0.5 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">🎮 十字キー: OFF</button>
+                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス / 丸スティック・矢印・WASDキー: 方向転換 / クリック・Space・Shift: ダッシュ</p>
+                <p class="text-[10px] text-zinc-400 sm:hidden">丸いスティック/スワイプ: 移動 / 画面タップ: ダッシュON・OFF</p>
+                <button id="dpadToggleBtn" type="button" class="pointer-events-auto self-start mt-0.5 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">🎮 スティック: OFF</button>
             </div>
 
             <div class="glass-panel rounded-full p-1.5 shadow-2xl ml-auto">
@@ -285,12 +285,11 @@
 
     <!-- タッチ操作: 十字キー & ダッシュボタン -->
     <div id="touchControls" class="fixed inset-0 z-20 pointer-events-none">
-        <div id="dpad" class="hidden absolute left-3 bottom-36 grid grid-cols-3 gap-1 pointer-events-auto" style="touch-action:none">
-            <span></span><button type="button" class="dpad-btn" data-dir="up">▲</button><span></span>
-            <button type="button" class="dpad-btn" data-dir="left">◀</button>
-            <span class="flex items-center justify-center"><span class="w-2 h-2 rounded-full bg-white/30"></span></span>
-            <button type="button" class="dpad-btn" data-dir="right">▶</button>
-            <span></span><button type="button" class="dpad-btn" data-dir="down">▼</button><span></span>
+        <div id="dpad" class="hidden absolute left-4 bottom-36 pointer-events-auto" style="touch-action:none">
+            <div id="stickBase" class="relative rounded-full" style="width:140px;height:140px;background:rgba(18,19,25,0.55);border:2px solid rgba(255,255,255,0.28);backdrop-filter:blur(8px);touch-action:none">
+                <div class="absolute inset-0 m-auto rounded-full" style="width:70px;height:70px;border:1px dashed rgba(255,255,255,0.15)"></div>
+                <div id="stickKnob" class="absolute rounded-full" style="width:60px;height:60px;left:40px;top:40px;background:rgba(255,255,255,0.85);box-shadow:0 0 16px rgba(255,255,255,0.35);pointer-events:none"></div>
+            </div>
         </div>
         <button id="dashBtn" type="button" class="hidden absolute right-3 bottom-40 sm:bottom-48 pointer-events-auto">DASH</button>
     </div>
@@ -1479,6 +1478,7 @@
         const isTouchDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window);
         state.dirs = { up: false, down: false, left: false, right: false };
         state.dirActive = false;
+        state.stickActive = false;
         state.dashLatched = false;
         state.useDpad = isTouchDevice;
 
@@ -1486,13 +1486,15 @@
             const d = state.dirs;
             const dx = (d.right ? 1 : 0) - (d.left ? 1 : 0);
             const dy = (d.down ? 1 : 0) - (d.up ? 1 : 0);
-            state.dirActive = (dx !== 0 || dy !== 0);
-            if (state.dirActive) state.myInputAngle = Math.atan2(dy, dx);
+            const kb = (dx !== 0 || dy !== 0);
+            state.dirActive = kb || state.stickActive;
+            if (kb) state.myInputAngle = Math.atan2(dy, dx);
         }
 
         function clearDirs() {
             state.dirs.up = state.dirs.down = state.dirs.left = state.dirs.right = false;
-            document.querySelectorAll('.dpad-btn.active').forEach(b => b.classList.remove('active'));
+            state.stickActive = false;
+            resetStickKnob();
             applyDirs();
         }
 
@@ -1506,26 +1508,54 @@
             ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right'
         };
 
-        document.querySelectorAll('.dpad-btn').forEach(btn => {
-            const dir = btn.dataset.dir;
-            const press = (e) => {
-                e.preventDefault();
-                try { btn.setPointerCapture(e.pointerId); } catch (err) {}
-                state.dirs[dir] = true;
-                btn.classList.add('active');
-                applyDirs();
-            };
-            const release = (e) => {
-                e.preventDefault();
-                state.dirs[dir] = false;
-                btn.classList.remove('active');
-                applyDirs();
-            };
-            btn.addEventListener('pointerdown', press);
-            btn.addEventListener('pointerup', release);
-            btn.addEventListener('pointercancel', release);
-            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+        // --- 丸いスティック (アナログ操作) ---
+        const stickBase = document.getElementById('stickBase');
+        const stickKnob = document.getElementById('stickKnob');
+        const STICK_RADIUS = 40;   // ノブが動ける半径(px)
+        const STICK_DEAD = 8;      // これ未満は向きを変えない
+        let stickPointerId = null;
+
+        function resetStickKnob() {
+            stickKnob.style.left = '40px';
+            stickKnob.style.top = '40px';
+        }
+
+        function moveStick(e) {
+            const r = stickBase.getBoundingClientRect();
+            let dx = e.clientX - (r.left + r.width / 2);
+            let dy = e.clientY - (r.top + r.height / 2);
+            const dist = Math.hypot(dx, dy);
+            if (dist > STICK_DEAD) {
+                state.myInputAngle = Math.atan2(dy, dx);
+            }
+            if (dist > STICK_RADIUS) { dx = dx / dist * STICK_RADIUS; dy = dy / dist * STICK_RADIUS; }
+            stickKnob.style.left = (40 + dx) + 'px';
+            stickKnob.style.top = (40 + dy) + 'px';
+        }
+
+        stickBase.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            stickPointerId = e.pointerId;
+            try { stickBase.setPointerCapture(e.pointerId); } catch (err) {}
+            state.stickActive = true;
+            applyDirs();
+            moveStick(e);
         });
+        stickBase.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== stickPointerId) return;
+            e.preventDefault();
+            moveStick(e);
+        });
+        const endStick = (e) => {
+            if (e.pointerId !== stickPointerId) return;
+            stickPointerId = null;
+            state.stickActive = false;
+            resetStickKnob();
+            applyDirs();
+        };
+        stickBase.addEventListener('pointerup', endStick);
+        stickBase.addEventListener('pointercancel', endStick);
+        stickBase.addEventListener('contextmenu', (e) => e.preventDefault());
 
         const dashBtn = document.getElementById('dashBtn');
         dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleDash(); });
@@ -1551,7 +1581,7 @@
             dashBtn.classList.toggle('hidden', !showDash);
             dashBtn.classList.toggle('on', state.dashLatched || state.isBoosting);
             const tb = document.getElementById('dpadToggleBtn');
-            const label = state.useDpad ? '🎮 十字キー: ON' : '🎮 十字キー: OFF';
+            const label = state.useDpad ? '🎮 スティック: ON' : '🎮 スティック: OFF';
             if (tb.textContent !== label) tb.textContent = label;
             if (!active && state.dirActive) clearDirs();
         }
