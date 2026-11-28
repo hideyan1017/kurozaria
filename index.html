@@ -970,6 +970,10 @@
                     return;
                 }
                 const data = snap.data();
+                if (data.kicked && data.kicked[currentUserId]) {
+                    showToast('このルームには参加できません(ホストに通報されています)', 'error');
+                    return;
+                }
                 const members = { ...(data.members || {}) };
 
                 let finalRole = asSpectator ? 'spectator' : 'player';
@@ -1091,6 +1095,11 @@
                     return;
                 }
                 const data = snapshot.data();
+                if (data.kicked && data.kicked[currentUserId] && data.hostId !== currentUserId) {
+                    showToast('ホストに通報され、ルームから退出させられました', 'error');
+                    leaveCurrentRoom();
+                    return;
+                }
                 state.roomData = data;
                 state.isHost = (data.hostId === currentUserId);
 
@@ -1186,6 +1195,55 @@
             renderLobbyMembers();
         }
 
+        // --- ホスト専用: 通報 (ロビーから退出させる) ---
+        state.reportConfirmId = null;
+        state.reportTimer = null;
+
+        async function reportMember(m) {
+            if (!state.isHost || !state.roomData || m.id === currentUserId || m.isBot) return;
+            clearTimeout(state.reportTimer);
+            state.reportConfirmId = null;
+            const members = { ...state.roomData.members };
+            delete members[m.id];
+            const kicked = { ...(state.roomData.kicked || {}), [m.id]: true };
+            showToast(`${m.name} を通報し、ロビーから退出させました`, 'success');
+            if (!isOfflineFallback && db) {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'kurozario_rooms', state.roomId);
+                await updateDoc(roomRef, { members, kicked }).catch(() => showToast('通報に失敗しました', 'error'));
+            } else {
+                state.roomData.members = members;
+                state.roomData.kicked = kicked;
+                renderLobbyMembers();
+            }
+        }
+
+        function makeReportBtn(m) {
+            const armed = state.reportConfirmId === m.id;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = armed
+                ? 'text-[10px] px-2 py-0.5 rounded bg-red-500 text-white font-extrabold'
+                : 'text-[10px] px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/40 font-bold hover:bg-red-500/30 transition';
+            btn.textContent = armed ? 'もう一度押して確定' : '🚩 通報';
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (state.reportConfirmId === m.id) {
+                    reportMember(m);
+                } else {
+                    state.reportConfirmId = m.id;
+                    clearTimeout(state.reportTimer);
+                    state.reportTimer = setTimeout(() => { state.reportConfirmId = null; renderLobbyMembers(); }, 3000);
+                    renderLobbyMembers();
+                }
+            });
+            return btn;
+        }
+
+        function canReport(m) {
+            return state.isHost && state.roomData && state.roomData.status === 'waiting'
+                && m.id !== currentUserId && !m.isBot;
+        }
+
         function renderLobbyMembers() {
             if (!state.roomData || !state.roomData.members) return;
             const listEl = document.getElementById('lobbyPlayerList');
@@ -1216,6 +1274,7 @@
                         ${p.isBot ? '<span class="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 font-bold">AI BOT</span>' : ''}
                     </div>
                 `;
+                if (canReport(p)) row.lastElementChild.appendChild(makeReportBtn(p));
                 listEl.appendChild(row);
             });
 
@@ -1224,6 +1283,7 @@
                     const badge = document.createElement('span');
                     badge.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 font-semibold';
                     badge.innerHTML = `<span>👁</span> ${escapeHtml(s.name)}${s.id === currentUserId ? ' (あなた)' : ''}`;
+                    if (canReport(s)) { badge.appendChild(makeReportBtn(s)); badge.classList.add('gap-2'); }
                     specEl.appendChild(badge);
                 });
             }
