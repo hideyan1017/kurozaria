@@ -68,6 +68,15 @@
             touch-action: none; user-select: none; -webkit-user-select: none;
             backdrop-filter: blur(8px);
         }
+        #kickBtn {
+            width: 64px; height: 64px; border-radius: 9999px;
+            background: rgba(18, 19, 25, 0.72);
+            border: 2px solid rgba(255, 59, 92, 0.75);
+            color: #ffd9e0; font-weight: 900; font-size: 12px; letter-spacing: 0.05em;
+            touch-action: none; user-select: none; -webkit-user-select: none;
+            backdrop-filter: blur(8px);
+        }
+        #kickBtn.cooling { opacity: 0.45; border-color: rgba(255,255,255,0.25); color: #a1a1aa; }
         #dashBtn.on {
             background: #FFE600; color: #0d0e12; border-color: #fff;
             box-shadow: 0 0 22px rgba(255, 230, 0, 0.65);
@@ -272,8 +281,8 @@
                     <span class="text-[10px] text-zinc-400 font-bold">SCORE</span>
                     <span id="hudMyScore" class="text-xl font-black text-white font-mono">100</span>
                 </div>
-                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス / 丸スティック・矢印・WASDキー: 方向転換 / クリック・Space・Shift: ダッシュ</p>
-                <p class="text-[10px] text-zinc-400 sm:hidden">丸いスティック/スワイプ: 移動 / 画面タップ: ダッシュON・OFF</p>
+                <p class="text-[10px] text-zinc-400 hidden sm:block">マウス / 丸スティック・矢印・WASDキー: 方向転換 / クリック・Space・Shift: ダッシュ / K・Fキー: キック</p>
+                <p class="text-[10px] text-zinc-400 sm:hidden">丸いスティック/スワイプ: 移動 / 画面タップ: ダッシュ / KICKボタン: キック</p>
                 <button id="dpadToggleBtn" type="button" class="pointer-events-auto self-start mt-0.5 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-200">🎮 スティック: OFF</button>
             </div>
 
@@ -291,6 +300,7 @@
                 <div id="stickKnob" class="absolute rounded-full" style="width:60px;height:60px;left:40px;top:40px;background:rgba(255,255,255,0.85);box-shadow:0 0 16px rgba(255,255,255,0.35);pointer-events:none"></div>
             </div>
         </div>
+        <button id="kickBtn" type="button" class="hidden absolute right-24 bottom-40 sm:bottom-48 pointer-events-auto">KICK</button>
         <button id="dashBtn" type="button" class="hidden absolute right-3 bottom-40 sm:bottom-48 pointer-events-auto">DASH</button>
     </div>
 
@@ -406,6 +416,17 @@
         const BASE_SPEED = 215;
         const BOOST_SPEED = 375;
         const TURN_SPEED = 4.3;
+
+        // キック設定
+        const KICK_RANGE = 125;          // 前方のキック到達距離
+        const KICK_CONE = 1.15;          // 前方の扇の半角(rad) ≒ 66°
+        const KICK_COOLDOWN = 2.6;       // クールダウン(秒)
+        const KICK_COST = 8;             // 使用コスト(スコア)
+        const KICK_WINDOW_MS = 300;      // 判定が有効な時間
+        const KICK_KB_SPEED = 780;       // 吹き飛ばし初速(px/s)
+        const KICK_KB_TIME = 0.28;       // 吹き飛ばし時間(秒)
+        const KICK_LUNGE_SPEED = 560;    // キック中の踏み込み速度
+        const KICK_LUNGE_TIME = 0.16;    // 踏み込み時間(秒)
 
         // ==========================================
         // 2. Firebase 初期化 & 認証
@@ -1114,6 +1135,7 @@
                     const isLocallyControlled = (id === currentUserId && !state.isSpectatorRole) || (state.isHost && remoteSnake.isBot);
 
                     if (!isLocallyControlled) {
+                        noteRemoteKick(id, remoteSnake);
                         if (!state.snakes[id]) {
                             state.snakes[id] = JSON.parse(JSON.stringify(remoteSnake));
                         } else {
@@ -1384,6 +1406,10 @@
             state.screen = 'playing';
             state.snakes = JSON.parse(JSON.stringify(data.initialSnakes || {}));
             state.remoteTargets = {};
+            state.kickWindows = {};
+            state.remoteKickIds = {};
+            state.kickFx = [];
+            state.kickCooldownUntil = 0;
             state.candies = JSON.parse(JSON.stringify(data.candies || []));
             state.zoneRadius = data.zoneRadius || WORLD_RADIUS;
             state.gameStartTime = data.gameStartTime || Date.now();
@@ -1498,6 +1524,80 @@
             applyDirs();
         }
 
+        state.kickCooldownUntil = 0;
+        state.kickWindows = {};
+        state.remoteKickIds = {};
+        state.kickFx = [];
+
+        function isOwnedSnake(sn) {
+            return (sn.id === currentUserId && !state.isSpectatorRole) || (state.isHost && sn.isBot);
+        }
+
+        function registerKickWindow(id, kickId, now) {
+            state.kickWindows[id] = { kickId, start: now };
+            state.kickFx.push({ id, start: now });
+        }
+
+        function doKick(sn) {
+            const now = Date.now();
+            sn.kickId = (sn.kickId || 0) + 1;
+            sn.lungeUntil = now + KICK_LUNGE_TIME * 1000;
+            sn.score = Math.max(25, sn.score - KICK_COST);
+            registerKickWindow(sn.id, sn.kickId, now);
+        }
+
+        function playerKick() {
+            if (state.screen !== 'playing' || state.isSpectatorRole) return;
+            const me = state.snakes[currentUserId];
+            const now = Date.now();
+            if (!me || !me.alive || me.score <= 40 || now < state.kickCooldownUntil) return;
+            state.kickCooldownUntil = now + KICK_COOLDOWN * 1000;
+            doKick(me);
+        }
+
+        // 他プレイヤーのキックを検知 (kickId の増加)
+        function noteRemoteKick(id, remote) {
+            const kid = remote.kickId || 0;
+            const prev = state.remoteKickIds[id];
+            if (prev === undefined) {
+                state.remoteKickIds[id] = kid;
+            } else if (kid > prev) {
+                state.remoteKickIds[id] = kid;
+                registerKickWindow(id, kid, Date.now());
+            }
+        }
+
+        function segRadius(sn, i) {
+            const R = getSnakeRadius(sn.score);
+            if (i === 0) return R * 1.05;
+            const len = sn.segments.length;
+            const taper = i > len - 6 ? (len - i) / 6 : 1;
+            return Math.max(4, R * (0.75 + 0.25 * taper));
+        }
+
+        function kickReaches(kicker, victim) {
+            const kr = getSnakeRadius(kicker.score);
+            const segs = victim.segments || [];
+            for (let i = 0; i < segs.length; i++) {
+                const dx = segs[i].x - kicker.x;
+                const dy = segs[i].y - kicker.y;
+                const d = Math.hypot(dx, dy);
+                const sr = segRadius(victim, i);
+                if (d < kr + sr * 0.8) return true;                 // 密着していれば向きに関係なく命中
+                if (d < KICK_RANGE + kr + sr * 0.5) {
+                    const a = Math.abs(normalizeAngle(Math.atan2(dy, dx) - kicker.angle));
+                    if (a < KICK_CONE) return true;
+                }
+            }
+            return false;
+        }
+
+        function botShouldKick(bot) {
+            if (bot.score <= 60 || Date.now() < (bot.botKickAt || 0)) return false;
+            const reachTest = (other) => kickReaches(bot, other);
+            return Object.values(state.snakes).some(o => o.alive && o.id !== bot.id && reachTest(o));
+        }
+
         function toggleDash() {
             if (state.screen !== 'playing') return;
             state.dashLatched = !state.dashLatched;
@@ -1557,6 +1657,11 @@
         stickBase.addEventListener('pointercancel', endStick);
         stickBase.addEventListener('contextmenu', (e) => e.preventDefault());
 
+        const kickBtn = document.getElementById('kickBtn');
+        kickBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); playerKick(); });
+        kickBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+        kickBtn.addEventListener('mousedown', (e) => e.stopPropagation());
+
         const dashBtn = document.getElementById('dashBtn');
         dashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); toggleDash(); });
         dashBtn.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1580,6 +1685,14 @@
             document.getElementById('dpad').classList.toggle('hidden', !showDpad);
             dashBtn.classList.toggle('hidden', !showDash);
             dashBtn.classList.toggle('on', state.dashLatched || state.isBoosting);
+            kickBtn.classList.toggle('hidden', !active);
+            if (active) {
+                const remain = state.kickCooldownUntil - Date.now();
+                const cooling = remain > 0;
+                kickBtn.classList.toggle('cooling', cooling);
+                const kl = cooling ? (remain / 1000).toFixed(1) : 'KICK';
+                if (kickBtn.textContent !== kl) kickBtn.textContent = kl;
+            }
             const tb = document.getElementById('dpadToggleBtn');
             const label = state.useDpad ? '🎮 スティック: ON' : '🎮 スティック: OFF';
             if (tb.textContent !== label) tb.textContent = label;
@@ -1607,6 +1720,9 @@
                 if (e.code === 'Space') e.preventDefault();
             }
             const isSpectating = !document.getElementById('spectatorControlBar').classList.contains('hidden');
+            if ((e.code === 'KeyK' || e.code === 'KeyF') && !e.repeat && !isSpectating) {
+                playerKick();
+            }
             if (isSpectating) {
                 if (e.code === 'ArrowLeft') pickValidSpectateTarget(-1);
                 if (e.code === 'ArrowRight') pickValidSpectateTarget(1);
@@ -1710,10 +1826,19 @@
             }
         }
 
+        function distPointToSegment(px, py, ax, ay, bx, by) {
+            const abx = bx - ax, aby = by - ay;
+            const len2 = abx * abx + aby * aby;
+            let t = len2 > 0 ? ((px - ax) * abx + (py - ay) * aby) / len2 : 0;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+        }
+
         function updateGame(dt) {
             if (state.screen !== 'playing') return;
 
-            state.elapsedTime = (Date.now() - state.gameStartTime) / 1000;
+            const nowMs = Date.now();
+            state.elapsedTime = (nowMs - state.gameStartTime) / 1000;
 
             if (state.isHost) {
                 if (state.elapsedTime > 10) {
@@ -1744,6 +1869,10 @@
                         const aiDecision = computeBotAI(snake);
                         desiredAngle = aiDecision.angle;
                         boosting = aiDecision.boost && snake.score > 50;
+                        if (state.elapsedTime > 3 && botShouldKick(snake) && Math.random() < 0.12) {
+                            doKick(snake);
+                            snake.botKickAt = nowMs + 3500 + Math.random() * 2500;
+                        }
                     }
 
                     const diff = normalizeAngle(desiredAngle - snake.angle);
@@ -1755,7 +1884,8 @@
                     }
                     snake.angle = normalizeAngle(snake.angle);
 
-                    const speed = boosting ? BOOST_SPEED : BASE_SPEED;
+                    let speed = boosting ? BOOST_SPEED : BASE_SPEED;
+                    if (snake.lungeUntil && nowMs < snake.lungeUntil) speed = KICK_LUNGE_SPEED;
                     if (boosting) {
                         snake.score = Math.max(25, snake.score - 18 * dt);
                         if (Math.random() < 0.14 && snake.segments.length > 5) {
@@ -1770,8 +1900,17 @@
                         }
                     }
 
+                    snake.px = snake.x;
+                    snake.py = snake.y;
                     snake.x += Math.cos(snake.angle) * speed * dt;
                     snake.y += Math.sin(snake.angle) * speed * dt;
+
+                    // キックで吹き飛ばされ中
+                    if (snake.kbUntil && nowMs < snake.kbUntil) {
+                        const t = (snake.kbUntil - nowMs) / (KICK_KB_TIME * 1000);
+                        snake.x += snake.kbVx * t * dt;
+                        snake.y += snake.kbVy * t * dt;
+                    }
 
                     updateSnakeSegments(snake);
                 } else {
@@ -1829,35 +1968,81 @@
                 }
             });
 
-            allSnakes.forEach(attacker => {
-                if (!attacker.alive) return;
-                const isLocallyOwned = (attacker.id === currentUserId && !state.isSpectatorRole) || (state.isHost && attacker.isBot);
-                if (!isLocallyOwned) return;
+            // --- キックの命中判定 (被害側のクライアントが自分のヘビに対して処理) ---
+            allSnakes.forEach(victim => {
+                if (!victim.alive || !isOwnedSnake(victim)) return;
+                for (const k of allSnakes) {
+                    if (!k.alive || k.id === victim.id) continue;
+                    const w = state.kickWindows[k.id];
+                    if (!w || nowMs - w.start > KICK_WINDOW_MS) continue;
+                    victim.kickHits = victim.kickHits || {};
+                    if (victim.kickHits[k.id] === w.kickId) continue;
+                    if (!kickReaches(k, victim)) continue;
+                    victim.kickHits[k.id] = w.kickId;
 
-                const attackerRadius = getSnakeRadius(attacker.score);
+                    let dx = victim.x - k.x, dy = victim.y - k.y;
+                    const d = Math.hypot(dx, dy) || 1;
+                    victim.kbVx = dx / d * KICK_KB_SPEED;
+                    victim.kbVy = dy / d * KICK_KB_SPEED;
+                    victim.kbUntil = nowMs + KICK_KB_TIME * 1000;
 
-                allSnakes.forEach(defender => {
-                    if (!defender.alive || attacker.id === defender.id) return;
-                    const defenderRadius = getSnakeRadius(defender.score);
-                    const hitDist = (attackerRadius + defenderRadius) * 0.78;
-
-                    const headDist = Math.hypot(attacker.x - defender.x, attacker.y - defender.y);
-                    if (headDist < hitDist) {
-                        if (attacker.score <= defender.score) {
-                            eliminateSnake(attacker, defender, `${defender.name} に撃破された！`);
+                    const loss = Math.max(0, Math.min(victim.score * 0.08, victim.score - 25));
+                    if (loss > 0) {
+                        victim.score -= loss;
+                        for (let n = 0; n < 3; n++) {
+                            const seg = victim.segments[Math.min(victim.segments.length - 1, n * 2)] || victim;
+                            state.candies.push({
+                                id: 'k_' + nowMs + '_' + n + Math.random().toString(36).substring(2, 5),
+                                x: Math.round(seg.x + (Math.random() - 0.5) * 24),
+                                y: Math.round(seg.y + (Math.random() - 0.5) * 24),
+                                value: Math.max(4, Math.round(loss / 3)),
+                                color: victim.color
+                            });
                         }
-                        return;
+                    }
+                    addKillLog(`${k.name} のキック！ ${victim.name} が吹き飛んだ`);
+                }
+            });
+
+            // --- ヘビ同士の衝突判定 ---
+            // 見た目と同じ半径(頭1.05R・胴体は先細り)の円で判定し、
+            // 1フレームで通り抜けないよう移動経路(前フレーム位置→現在位置)で距離を測る
+            const HIT_FORGIVE = 0.82;
+            const spawnProtected = state.elapsedTime < 1.5;
+            allSnakes.forEach(attacker => {
+                if (!attacker.alive || !isOwnedSnake(attacker)) return;
+                if (spawnProtected) return;
+
+                const ax = attacker.x, ay = attacker.y;
+                const bx = (attacker.px !== undefined) ? attacker.px : ax;
+                const by = (attacker.py !== undefined) ? attacker.py : ay;
+                const attackerHeadR = getSnakeRadius(attacker.score) * 1.05;
+
+                for (const defender of allSnakes) {
+                    if (!defender.alive || defender.id === attacker.id) continue;
+                    if (!defender.segments || defender.segments.length === 0) continue;
+
+                    // 頭同士: スコアが小さい方(同点は双方)が負ける
+                    const defenderHeadR = getSnakeRadius(defender.score) * 1.05;
+                    const headReach = (attackerHeadR + defenderHeadR) * HIT_FORGIVE;
+                    if (distPointToSegment(defender.x, defender.y, bx, by, ax, ay) < headReach) {
+                        if (attacker.score <= defender.score) {
+                            eliminateSnake(attacker, defender, `${defender.name} に正面衝突で撃破された！`);
+                            return;
+                        }
+                        continue;
                     }
 
+                    // 頭 vs 相手の胴体 (相手の首元 i=0,1 は頭判定に含まれるので除く)
                     for (let i = 2; i < defender.segments.length; i++) {
                         const seg = defender.segments[i];
-                        const d = Math.hypot(attacker.x - seg.x, attacker.y - seg.y);
-                        if (d < hitDist) {
+                        const reach = (attackerHeadR + segRadius(defender, i)) * HIT_FORGIVE;
+                        if (distPointToSegment(seg.x, seg.y, bx, by, ax, ay) < reach) {
                             eliminateSnake(attacker, defender, `${defender.name} に撃破された！`);
                             return;
                         }
                     }
-                });
+                }
             });
 
             if (state.isHost) {
@@ -2078,6 +2263,7 @@
                 angle: Number(s.angle.toFixed(2)),
                 score: Math.round(s.score),
                 kills: s.kills || 0,
+                kickId: s.kickId || 0,
                 segments: compactSegs
             };
         }
@@ -2266,6 +2452,30 @@
             Object.values(state.snakes).forEach(snake => {
                 if (!snake.alive || !snake.segments || snake.segments.length === 0) return;
                 drawSnake(snake);
+            });
+
+            // キックのエフェクト (前方の扇形)
+            const fxNow = Date.now();
+            state.kickFx = state.kickFx.filter(f => fxNow - f.start < 320);
+            state.kickFx.forEach(f => {
+                const sn = state.snakes[f.id];
+                if (!sn || !sn.alive) return;
+                const prog = (fxNow - f.start) / 320;
+                const kr = getSnakeRadius(sn.score);
+                const reach = (KICK_RANGE + kr) * (0.35 + 0.65 * Math.min(1, prog * 2.2));
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(sn.x, sn.y);
+                ctx.arc(sn.x, sn.y, reach, sn.angle - KICK_CONE, sn.angle + KICK_CONE);
+                ctx.closePath();
+                ctx.globalAlpha = 0.28 * (1 - prog);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.globalAlpha = 0.9 * (1 - prog);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = sn.color;
+                ctx.stroke();
+                ctx.restore();
             });
 
             ctx.restore();
